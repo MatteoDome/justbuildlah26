@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GoogleGenAI } from "@google/genai";
 import {
+  LiveVoiceAudioEngine,
+  StepStreamAudioPlayer,
   base64ToFloat32Pcm,
   computeRmsLevel,
   downsampleFloat32ToInt16Pcm,
@@ -334,5 +336,40 @@ describe("Debrief instruction & live PCM audio bridge", () => {
     expect(instruction).toContain(maya.voice.voiceDescription);
     expect(instruction).toContain("Apply promo spinner froze and returned 500");
     expect(instruction).toContain("Coupon API returned HTTP 500");
+  });
+
+  it("StepStreamAudioPlayer handles completeStep arriving before startStep without dropping finish callback", () => {
+    const player = new StepStreamAudioPlayer();
+    const key = "run1:maya:1";
+    const chunk = Buffer.alloc(1600, 2).toString("base64");
+    const fallbackCalls: Array<string | null> = [];
+    let finishedCount = 0;
+
+    player.enqueueChunk(key, chunk, 24000);
+    player.completeStep(key, "wav-base64-fallback");
+
+    player.startStep({
+      key,
+      onPlayingChange: () => undefined,
+      onFinish: () => {
+        finishedCount += 1;
+      },
+      onFallbackAudio: (wav, finish) => {
+        fallbackCalls.push(wav);
+        finish();
+      },
+    });
+
+    expect(fallbackCalls).toEqual(["wav-base64-fallback"]);
+    expect(finishedCount).toBe(1);
+    player.destroy();
+  });
+
+  it("LiveVoiceAudioEngine unlock and playAudioDataUrl handle non-browser and clean teardown safely", async () => {
+    const engine = new LiveVoiceAudioEngine();
+    expect(() => engine.unlock()).not.toThrow();
+    const played = await engine.playAudioDataUrl("data:audio/wav;base64,");
+    expect(played).toBe(false);
+    engine.destroy();
   });
 });

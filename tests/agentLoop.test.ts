@@ -392,6 +392,12 @@ describe("First-party network & console error filtering", () => {
         "https://www.straitstimes.com/"
       )
     ).toBe(false);
+    expect(
+      isFirstPartyUrl("http://10.0.1.5/api", "http://192.168.1.5/demo-store")
+    ).toBe(false);
+    expect(
+      isFirstPartyUrl("http://192.168.1.5/api", "http://192.168.1.5/demo-store")
+    ).toBe(true);
   });
 
   it("ignores noisy third-party ad/privacy console messages while preserving real app failures", () => {

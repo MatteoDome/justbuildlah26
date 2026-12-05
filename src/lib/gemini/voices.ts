@@ -478,7 +478,19 @@ export async function createPersonaVoiceSession(
   let lastCloseReason: string | null = null;
   let turnQueue: Promise<void> = Promise.resolve();
 
+  const closeCurrentSocket = (): void => {
+    if (session) {
+      try {
+        session.close();
+      } catch {
+        // Ignore close errors.
+      }
+      session = null;
+    }
+  };
+
   const connect = async (): Promise<ConnectedLiveSession> => {
+    closeCurrentSocket();
     sessionClosed = false;
     lastCloseReason = null;
     const connected = await ai.live.connect({
@@ -542,6 +554,15 @@ export async function createPersonaVoiceSession(
         },
       },
     });
+    if (manuallyClosed) {
+      try {
+        connected.close();
+      } catch {
+        // Ignore close errors.
+      }
+      sessionClosed = true;
+      throw new Error("Voice session closed");
+    }
     session = connected;
     return connected;
   };
@@ -616,6 +637,7 @@ export async function createPersonaVoiceSession(
       } catch (waitErr: unknown) {
         streamError = waitErr instanceof Error ? waitErr.message : String(waitErr);
         sessionClosed = true;
+        closeCurrentSocket();
         if (pcmChunks.length === 0) {
           throw waitErr;
         }
@@ -645,6 +667,7 @@ export async function createPersonaVoiceSession(
       };
     } catch (err: unknown) {
       sessionClosed = true;
+      closeCurrentSocket();
       const reason = err instanceof Error ? err.message : String(err);
       return {
         audioBase64: null,

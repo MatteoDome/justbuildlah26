@@ -1,5 +1,6 @@
 import * as dns from "node:dns/promises";
 import * as fs from "node:fs/promises";
+import * as net from "node:net";
 import * as path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import {
@@ -84,6 +85,9 @@ function normalizeHost(hostname: string): string {
 
 function getRegistrableDomain(hostname: string): string {
   const host = normalizeHost(hostname);
+  if (net.isIP(host) !== 0) {
+    return host;
+  }
   const parts = host.split(".").filter(Boolean);
   if (parts.length <= 2) {
     return host;

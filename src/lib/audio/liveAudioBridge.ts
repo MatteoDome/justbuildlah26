@@ -245,6 +245,76 @@ export class LiveVoiceAudioEngine {
     return this.ctx;
   }
 
+  /**
+   * Unlocks and resumes the AudioContext synchronously during a user gesture so
+   * asynchronous WebSocket audio chunks and HTTP fallback clips play audibly.
+   */
+  unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.outputGain) {
+      return;
+    }
+    try {
+      const buffer = ctx.createBuffer(1, 1, DEFAULT_OUTPUT_SAMPLE_RATE);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.outputGain);
+      source.start(0);
+    } catch {
+      // Ignore unlock edge errors in restricted audio environments.
+    }
+  }
+
+  async playAudioDataUrl(
+    dataUrl: string,
+    onPlaybackStateChange?: (playing: boolean) => void
+  ): Promise<boolean> {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx < 0) {
+      return false;
+    }
+    const base64 = dataUrl.slice(commaIdx + 1).trim();
+    if (!base64) {
+      return false;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || !this.outputGain) {
+      return false;
+    }
+    try {
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      const rawBytes = base64ToBytes(base64);
+      const copyBuf = new ArrayBuffer(rawBytes.byteLength);
+      new Uint8Array(copyBuf).set(rawBytes);
+      const audioBuffer = await ctx.decodeAudioData(copyBuf);
+
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(this.outputGain);
+
+      this.activeSources.add(source);
+      onPlaybackStateChange?.(true);
+
+      source.onended = () => {
+        source.disconnect();
+        this.activeSources.delete(source);
+        if (this.activeSources.size === 0) {
+          this.nextPlayTime = 0;
+          onPlaybackStateChange?.(false);
+        }
+      };
+
+      const startTime = Math.max(ctx.currentTime + 0.015, this.nextPlayTime);
+      this.nextPlayTime = startTime + audioBuffer.duration;
+      source.start(startTime);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   enqueueOutputPcmBase64(
     base64: string,
     onPlaybackStateChange?: (playing: boolean) => void
@@ -489,6 +559,7 @@ export class StepStreamAudioPlayer {
   private streamEnded = false;
   private receivedAnyChunk = false;
   private bufferedByKey = new Map<string, BufferedPcmChunk[]>();
+  private pendingCompletionByKey = new Map<string, string | null>();
   private onPlayingChange: ((playing: boolean) => void) | null = null;
   private onFinish: (() => void) | null = null;
   private onFallbackAudio: ((audioBase64: string | null, finish: () => void) => void) | null = null;
@@ -591,10 +662,20 @@ export class StepStreamAudioPlayer {
         this.scheduleChunk(chunk.pcmBase64, chunk.sampleRate);
       }
     }
+
+    if (this.pendingCompletionByKey.has(params.key)) {
+      const earlyAudioBase64 = this.pendingCompletionByKey.get(params.key) ?? null;
+      this.pendingCompletionByKey.delete(params.key);
+      this.completeStep(params.key, earlyAudioBase64);
+    }
   }
 
   completeStep(key: string, audioBase64: string | null): void {
-    if (key !== this.activeKey || this.streamEnded) {
+    if (key !== this.activeKey) {
+      this.pendingCompletionByKey.set(key, audioBase64);
+      return;
+    }
+    if (this.streamEnded) {
       return;
     }
     this.streamEnded = true;
@@ -655,6 +736,7 @@ export class StepStreamAudioPlayer {
   destroy(): void {
     this.stop();
     this.bufferedByKey.clear();
+    this.pendingCompletionByKey.clear();
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;

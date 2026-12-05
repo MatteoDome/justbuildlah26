@@ -86,6 +86,12 @@ export function DebriefDrawer({
   const pendingAnswerRef = useRef("");
   const baselineStyleRef = useRef(persona?.voice.baselineStyle || "conversational");
   baselineStyleRef.current = persona?.voice.baselineStyle || "conversational";
+  const personaRef = useRef(persona);
+  personaRef.current = persona;
+  const personaRunRef = useRef(personaRun);
+  personaRunRef.current = personaRun;
+  const personaId = persona?.id;
+  const hasPersonaRun = Boolean(persona && personaRun);
 
   const stopReplayAudio = useCallback(() => {
     if (replayAudioRef.current) {
@@ -119,7 +125,9 @@ export function DebriefDrawer({
 
   const connectLiveSession = useCallback(
     async (signal?: AbortSignal) => {
-      if (!persona || !personaRun) {
+      const currentPersona = personaRef.current;
+      const currentPersonaRun = personaRunRef.current;
+      if (!currentPersona || !currentPersonaRun) {
         return;
       }
 
@@ -128,6 +136,7 @@ export function DebriefDrawer({
       setError(null);
 
       const engine = new LiveVoiceAudioEngine();
+      engine.unlock();
       engineRef.current = engine;
       setAudioEngine(engine);
 
@@ -142,7 +151,7 @@ export function DebriefDrawer({
         const res = await fetch(`/api/runs/${runId}/debrief/session`, {
           method: "POST",
           headers,
-          body: JSON.stringify({ personaId: persona.id }),
+          body: JSON.stringify({ personaId: currentPersona.id }),
           signal,
         });
 
@@ -261,20 +270,14 @@ export function DebriefDrawer({
               setError(message);
               setIsLoading(false);
             },
-            onclose: (event: unknown) => {
+            onclose: () => {
               if (signal?.aborted) {
                 return;
               }
               sessionRef.current = null;
               setIsMicActive(false);
               setIsLoading(false);
-              const code =
-                event && typeof event === "object" && "code" in event
-                  ? (event as { code?: unknown }).code
-                  : undefined;
-              setConnectionState((prev) =>
-                prev === "connecting" || code !== 1000 ? "fallback" : "connected"
-              );
+              setConnectionState("fallback");
             },
           },
         });
@@ -298,7 +301,7 @@ export function DebriefDrawer({
         setError(`${message} Switched to standard debrief mode.`);
       }
     },
-    [apiKey, persona, personaRun, runId, teardownLiveSession]
+    [apiKey, runId, teardownLiveSession]
   );
 
   useEffect(() => {
@@ -306,7 +309,7 @@ export function DebriefDrawer({
     setError(null);
     setQuestion("");
 
-    if (!persona || !personaRun) {
+    if (!personaId || !hasPersonaRun) {
       return;
     }
 
@@ -317,7 +320,7 @@ export function DebriefDrawer({
       controller.abort();
       teardownLiveSession();
     };
-  }, [connectLiveSession, persona, personaRun, teardownLiveSession]);
+  }, [connectLiveSession, hasPersonaRun, personaId, teardownLiveSession]);
 
   if (!persona || !personaRun) {
     return null;
@@ -325,23 +328,39 @@ export function DebriefDrawer({
 
   const playWavDataUrl = (audioDataUrl: string | null) => {
     stopReplayAudio();
-    engineRef.current?.interruptOutput(setIsPersonaSpeaking);
+    const engine = engineRef.current;
+    engine?.unlock();
+    engine?.interruptOutput(setIsPersonaSpeaking);
     if (!audioDataUrl) {
       return;
     }
-    const audio = new Audio(audioDataUrl);
-    replayAudioRef.current = audio;
-    setIsPersonaSpeaking(true);
-    audio.onended = () => setIsPersonaSpeaking(false);
-    audio.onerror = () => setIsPersonaSpeaking(false);
-    audio.play().catch(() => {
-      setIsPersonaSpeaking(false);
-    });
+    const playFallbackHtmlAudio = () => {
+      const audio = new Audio(audioDataUrl);
+      replayAudioRef.current = audio;
+      setIsPersonaSpeaking(true);
+      audio.onended = () => setIsPersonaSpeaking(false);
+      audio.onerror = () => setIsPersonaSpeaking(false);
+      audio.play().catch(() => {
+        setIsPersonaSpeaking(false);
+      });
+    };
+    if (engine) {
+      void engine
+        .playAudioDataUrl(audioDataUrl, setIsPersonaSpeaking)
+        .then((played) => {
+          if (!played) {
+            playFallbackHtmlAudio();
+          }
+        });
+      return;
+    }
+    playFallbackHtmlAudio();
   };
 
   const handleToggleMic = async () => {
     setError(null);
     const engine = engineRef.current;
+    engine?.unlock();
     const session = sessionRef.current;
 
     if (isMicActive) {
@@ -405,6 +424,7 @@ export function DebriefDrawer({
 
     setError(null);
     stopReplayAudio();
+    engineRef.current?.unlock();
 
     if (connectionState === "connected" && sessionRef.current) {
       engineRef.current?.interruptOutput(setIsPersonaSpeaking);
@@ -577,7 +597,10 @@ export function DebriefDrawer({
 
             <button
               type="button"
-              onClick={() => void connectLiveSession()}
+              onClick={() => {
+                engineRef.current?.unlock();
+                void connectLiveSession();
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition"
             >
               <RefreshCw

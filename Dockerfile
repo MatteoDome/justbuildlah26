@@ -1,6 +1,5 @@
 FROM node:22-bookworm
 
-ENV NODE_ENV=production
 ENV PORT=8080
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PERSONAPULSE_DATA_DIR=/tmp/personapulse-data
@@ -19,6 +18,8 @@ RUN npx playwright install --with-deps chromium
 COPY . .
 
 RUN npm run build
+
+ENV NODE_ENV=production
 
 EXPOSE 8080
 

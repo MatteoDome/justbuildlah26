@@ -1,6 +1,11 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import type { GoogleGenAI } from "@google/genai";
+import { buildDeterministicSynthesis } from "@/lib/analysis/synthesis";
 import { APP_CONFIG } from "@/lib/config";
 import { PlaywrightGameMaster, denormalizeCoord } from "@/lib/browser/gameMaster";
+import { getVideosBaseDir } from "@/lib/browser/videoProcessor";
+import { sanitizePathSegment } from "@/lib/storage/assetStore";
 import {
   assemblePreActContext,
   buildAbandonmentMonologue,
@@ -15,9 +20,14 @@ import {
   type PersonaVoiceSession,
 } from "@/lib/gemini/voices";
 import {
+  clearRunEvents,
   emitRunEvent,
   getLiveRunMode,
   getRunAbortSignal,
+  getRunTargetConfig,
+  isRunDeleted,
+  markRunActive,
+  markRunInactive,
   saveRun,
   saveRunAsync,
   waitForStepAck,
@@ -29,6 +39,7 @@ import type {
   PersonaRunState,
   StepTrace,
   StressTestRun,
+  TargetSiteConfig,
   UxIssueReport,
 } from "@/lib/types";
 
@@ -207,9 +218,23 @@ export function extractInteractionData(
 function buildSystemInstruction(
   persona: ConcordiaPersona,
   targetUrl: string,
-  goal: string
+  goal: string,
+  targetConfig?: TargetSiteConfig | null
 ): string {
   const effectiveGoal = goal.trim() || persona.goal;
+  const creds = targetConfig?.testCredentials;
+  const credentialLines: string[] = [];
+  if (creds?.email || creds?.password || creds?.notes) {
+    credentialLines.push("Staging test credentials (use ONLY if the page asks you to sign in):");
+    if (creds.email) credentialLines.push(`- Email/Username: ${creds.email}`);
+    if (creds.password) credentialLines.push(`- Password: ${creds.password}`);
+    if (creds.notes) credentialLines.push(`- Notes: ${creds.notes}`);
+  }
+  const guardrailLine =
+    targetConfig?.blockDestructiveSubmits !== false
+      ? "5. Safety guardrail: never submit irreversible live financial charges, delete accounts, or alter production data unless on a test/staging checkout flow clearly matching your goal."
+      : "";
+
   return [
     `You are roleplaying as ${persona.name}, a ${persona.age}-year-old ${persona.role}.`,
     `Backstory: ${persona.backstory}`,
@@ -217,12 +242,16 @@ function buildSystemInstruction(
     `Target site: ${targetUrl}`,
     `Primary Objective: ${effectiveGoal}`,
     `Abandonment triggers: ${persona.abandonmentTriggers.join("; ")}.`,
+    ...credentialLines,
     `On every turn:`,
     `1. Call "${REPORT_STEP_TOOL_NAME}" with your honest first-person perception, frustration_delta, a 1-sentence voiceover_monologue in character, any ux_issue spotted, and goal_status ("in_progress", "completed", or "abandoned").`,
     `2. If goal_status is "in_progress", also call one browser computer_use action (click, type, scroll, navigate, wait, press_key, etc.) to advance toward your goal.`,
     `3. Never fabricate success; if blocked by broken UI, errors, or dark patterns that exceed your patience, set goal_status to "abandoned".`,
     `4. When [ACTION FAILURE SIGNALS] reports network errors (4xx/5xx), console exceptions, dead clicks, or a promo/button that silently failed to change the page total, express authentic frustration in voiceover_monologue, raise frustration_delta (+20 to +35), and report a ux_issue.`,
-  ].join("\n");
+    guardrailLine,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function parseUxIssue(raw: unknown): UxIssueReport | null {
@@ -332,6 +361,16 @@ function hasSafetyConfirmationRequired(
   );
 }
 
+export function shouldBlockDestructiveBrowserCall(
+  browserCall: ExtractedFunctionCall | undefined,
+  targetConfig?: TargetSiteConfig | null
+): boolean {
+  return (
+    targetConfig?.blockDestructiveSubmits !== false &&
+    hasSafetyConfirmationRequired(browserCall)
+  );
+}
+
 export function buildTurnFunctionResults(params: {
   reportCall?: ExtractedFunctionCall;
   browserCall?: ExtractedFunctionCall;
@@ -339,6 +378,7 @@ export function buildTurnFunctionResults(params: {
   telemetry: GameMasterTelemetry;
   screenshotBase64: string;
   preActPrompt: string;
+  allowSafetyAutoAck?: boolean;
 }): FunctionResultStepPayload[] {
   const {
     reportCall,
@@ -347,9 +387,12 @@ export function buildTurnFunctionResults(params: {
     telemetry,
     screenshotBase64,
     preActPrompt,
+    allowSafetyAutoAck = true,
   } = params;
 
-  const requiresSafetyAck = hasSafetyConfirmationRequired(browserCall);
+  const safetyRequired = hasSafetyConfirmationRequired(browserCall);
+  const requiresSafetyAck = allowSafetyAutoAck && safetyRequired;
+  const safetyBlocked = !allowSafetyAutoAck && safetyRequired;
   const observationPayload = {
     url: telemetry.url,
     title: telemetry.title,
@@ -358,6 +401,13 @@ export function buildTurnFunctionResults(params: {
     consoleErrors: telemetry.consoleErrors.length,
     networkErrors: telemetry.networkErrors.length,
     ...(requiresSafetyAck ? { safety_acknowledgement: true } : {}),
+    ...(safetyBlocked
+      ? {
+          safety_acknowledgement: false,
+          blocked_by_guardrail: true,
+          reason: "Destructive action blocked by blockDestructiveSubmits guardrail.",
+        }
+      : {}),
     concordiaPreAct: preActPrompt,
   };
 
@@ -406,11 +456,79 @@ class SafetyFilterBlockedError extends Error {
   }
 }
 
+/**
+ * Extracts diagnostic status and response body details from `@google/genai`
+ * errors so upstream HTTP 4xx/5xx failures surface actionable messages.
+ */
+export function formatGeminiApiError(err: unknown): string {
+  if (!isRecord(err)) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  const status =
+    typeof err.statusCode === "number" ? err.statusCode : undefined;
+  const nestedError = isRecord(err.error) ? err.error : undefined;
+  const nestedMessage =
+    nestedError && typeof nestedError.message === "string"
+      ? nestedError.message.trim()
+      : "";
+  const rawBody = typeof err.body === "string" ? err.body.trim() : "";
+
+  let bodyDetail = "";
+  if (rawBody) {
+    try {
+      const parsedBody = JSON.parse(rawBody) as unknown;
+      if (
+        isRecord(parsedBody) &&
+        isRecord(parsedBody.error) &&
+        typeof parsedBody.error.message === "string"
+      ) {
+        bodyDetail = parsedBody.error.message.trim();
+      } else {
+        bodyDetail = rawBody.slice(0, 400);
+      }
+    } catch {
+      bodyDetail = rawBody.slice(0, 400);
+    }
+  }
+
+  const baseMessage =
+    nestedMessage ||
+    bodyDetail ||
+    (err instanceof Error
+      ? err.message
+      : typeof err.message === "string"
+        ? err.message
+        : String(err));
+
+  if (status !== undefined && !baseMessage.startsWith(String(status))) {
+    return `${status}: ${baseMessage}`;
+  }
+  return baseMessage;
+}
+
+function isHttp400Error(err: unknown): boolean {
+  if (isRecord(err) && err.statusCode === 400) {
+    return true;
+  }
+  const msg = formatGeminiApiError(err);
+  return /^400\b/.test(msg);
+}
+
 function isSafetyFilterError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  const message = formatGeminiApiError(err).toLowerCase();
+  const isUnsupportedParam =
+    message.includes("enable_prompt_injection_detection") ||
+    message.includes("not supported") ||
+    message.includes("unsupported") ||
+    message.includes("invalid argument") ||
+    message.includes("unknown");
+  if (isUnsupportedParam) {
+    return false;
+  }
   return (
     message.includes("safety violation") ||
     message.includes("harmful content") ||
+    message.includes("prompt injection") ||
     (message.includes("400") && message.includes("blocked"))
   );
 }
@@ -442,8 +560,13 @@ async function runSinglePersona(params: {
   run: StressTestRun;
   persona: ConcordiaPersona;
   ai: GoogleGenAI;
+  targetConfig?: TargetSiteConfig | null;
+  ssrfOptions?: { requestOrigin?: string; allowPrivate?: boolean };
 }): Promise<void> {
-  const { run, persona, ai } = params;
+  const { run, persona, ai, targetConfig, ssrfOptions } = params;
+  if (!Object.prototype.hasOwnProperty.call(run.personaRuns, persona.id)) {
+    throw new Error(`Persona ${persona.id} missing from run.personaRuns`);
+  }
   const personaRun: PersonaRunState = run.personaRuns[persona.id];
   const abortSignal = getRunAbortSignal(run.runId);
   const gameMaster = new PlaywrightGameMaster();
@@ -451,6 +574,7 @@ async function runSinglePersona(params: {
   let affect: AffectState = { frustration: 0, confidence: 100 };
   let pendingAudioGate: Promise<void> = Promise.resolve();
   let voiceSession: PersonaVoiceSession | null = null;
+  let teardownStarted = false;
   const stepTtsPromises: Array<Promise<unknown>> = [];
   let videoFinalized = false;
 
@@ -459,10 +583,27 @@ async function runSinglePersona(params: {
       return;
     }
     videoFinalized = true;
+    if (abortSignal?.aborted && voiceSession) {
+      voiceSession.close();
+      voiceSession = null;
+    }
     await Promise.allSettled(stepTtsPromises);
+    if (isRunDeleted(run.runId)) {
+      await gameMaster.close();
+      return;
+    }
     personaRun.video = await gameMaster
       .finalizeVideoAndClose(run.runId, persona.id, personaRun.steps)
       .catch(() => null);
+    if (isRunDeleted(run.runId)) {
+      personaRun.video = null;
+      const safeRunId = sanitizePathSegment(run.runId, "");
+      if (safeRunId) {
+        await fs
+          .rm(path.join(getVideosBaseDir(), safeRunId), { recursive: true, force: true })
+          .catch(() => undefined);
+      }
+    }
   };
 
   const finishPersonaRun = async (
@@ -496,14 +637,25 @@ async function runSinglePersona(params: {
       (async () => {
         const voiceId = await ensurePersonaVoice(ai, persona);
         const session = await createPersonaVoiceSession(ai, voiceId, persona);
+        if (teardownStarted || abortSignal?.aborted) {
+          session.close();
+        } else {
+          voiceSession = session;
+        }
         return { voiceId, session };
       })(),
       (async () => {
-        await gameMaster.launch(persona, { recordVideoRunId: run.runId });
+        await gameMaster.launch(persona, {
+          recordVideoRunId: run.runId,
+          targetConfig,
+          ssrfOptions: { enforceSsrf: true, ...ssrfOptions },
+        });
         return gameMaster.navigateAndObserve(run.targetUrl);
       })(),
     ]);
-    voiceSession = voiceSetup.session;
+    if (!teardownStarted && !abortSignal?.aborted) {
+      voiceSession = voiceSetup.session;
+    }
     let { screenshotBase64, telemetry } = initialObs;
 
     if (telemetry.botGateDetected) {
@@ -530,9 +682,11 @@ async function runSinglePersona(params: {
     const systemInstruction = buildSystemInstruction(
       persona,
       run.targetUrl,
-      effectiveGoal
+      effectiveGoal,
+      targetConfig
     );
     let previousInteractionId: string | undefined;
+    let promptInjectionEnabled = APP_CONFIG.enablePromptInjectionDetection;
     let lastTurnCalls: {
       reportCall?: ExtractedFunctionCall;
       browserCall?: ExtractedFunctionCall;
@@ -561,6 +715,7 @@ async function runSinglePersona(params: {
             telemetry,
             screenshotBase64,
             preActPrompt: preAct.promptText,
+            allowSafetyAutoAck: targetConfig?.blockDestructiveSubmits === false,
           })
         : [];
 
@@ -587,23 +742,22 @@ async function runSinglePersona(params: {
           ? (functionResults as unknown as Array<Record<string, unknown>>)
           : freshUserInput;
 
-      const toolsList = [
-        {
-          type: "computer_use",
-          environment: "browser",
-          enable_prompt_injection_detection: false,
-        },
-        REPORT_PERSONA_STEP_TOOL,
-      ];
-
       const makeRequest = (
         input: Array<Record<string, unknown>>,
-        prevId?: string
+        prevId?: string,
+        usePromptInjection = promptInjectionEnabled
       ): Record<string, unknown> => {
         const req: Record<string, unknown> = {
           model: APP_CONFIG.agentModel,
           input,
-          tools: toolsList,
+          tools: [
+            {
+              type: "computer_use",
+              environment: "browser",
+              enable_prompt_injection_detection: usePromptInjection,
+            },
+            REPORT_PERSONA_STEP_TOOL,
+          ],
           system_instruction: systemInstruction,
           generation_config: {
             thinking_summaries: "auto",
@@ -619,13 +773,41 @@ async function runSinglePersona(params: {
         return req;
       };
 
+      const callInteractionsCreate = async (
+        input: Array<Record<string, unknown>>,
+        prevId?: string
+      ): Promise<unknown> => {
+        try {
+          return await ai.interactions.create(
+            makeRequest(input, prevId, promptInjectionEnabled) as unknown as Parameters<
+              GoogleGenAI["interactions"]["create"]
+            >[0]
+          );
+        } catch (err: unknown) {
+          if (
+            stepIndex === 1 &&
+            promptInjectionEnabled &&
+            !isSafetyFilterError(err) &&
+            isHttp400Error(err)
+          ) {
+            console.warn(
+              "[agentLoop] Interactions API 400 with enable_prompt_injection_detection=true; retrying with false:",
+              formatGeminiApiError(err)
+            );
+            promptInjectionEnabled = false;
+            return ai.interactions.create(
+              makeRequest(input, prevId, false) as unknown as Parameters<
+                GoogleGenAI["interactions"]["create"]
+              >[0]
+            );
+          }
+          throw err;
+        }
+      };
+
       let rawInteraction: unknown;
       try {
-        rawInteraction = await ai.interactions.create(
-          makeRequest(inputItems, previousInteractionId) as unknown as Parameters<
-            GoogleGenAI["interactions"]["create"]
-          >[0]
-        );
+        rawInteraction = await callInteractionsCreate(inputItems, previousInteractionId);
       } catch (err: unknown) {
         if (!isSafetyFilterError(err)) {
           throw err;
@@ -633,11 +815,7 @@ async function runSinglePersona(params: {
         if (previousInteractionId) {
           previousInteractionId = undefined;
           try {
-            rawInteraction = await ai.interactions.create(
-              makeRequest(freshUserInput, undefined) as unknown as Parameters<
-                GoogleGenAI["interactions"]["create"]
-              >[0]
-            );
+            rawInteraction = await callInteractionsCreate(freshUserInput, undefined);
           } catch (retryErr: unknown) {
             if (isSafetyFilterError(retryErr)) {
               throw new SafetyFilterBlockedError(
@@ -686,10 +864,12 @@ async function runSinglePersona(params: {
         reportArgs.situation_perception.trim().length > 0
           ? reportArgs.situation_perception.trim()
           : `On ${telemetry.url} (${telemetry.loadTimeMs}ms load).`;
-      const llmFrustrationDelta =
-        typeof reportArgs.frustration_delta === "number"
+      const rawFrustrationDelta =
+        typeof reportArgs.frustration_delta === "number" &&
+        Number.isFinite(reportArgs.frustration_delta)
           ? reportArgs.frustration_delta
           : 0;
+      const llmFrustrationDelta = Math.max(-20, Math.min(40, rawFrustrationDelta));
       const goalStatus =
         typeof reportArgs.goal_status === "string"
           ? reportArgs.goal_status
@@ -710,7 +890,17 @@ async function runSinglePersona(params: {
           ? reportArgs.voiceover_monologue
           : situationPerception;
       let voiceoverMonologue = toSingleSentence(rawMonologue);
-      const uxIssue = parseUxIssue(reportArgs.ux_issue);
+      const safetyBlocked = shouldBlockDestructiveBrowserCall(browserCall, targetConfig);
+      const rawUxIssue = parseUxIssue(reportArgs.ux_issue);
+      const uxIssue: UxIssueReport | null =
+        rawUxIssue ??
+        (safetyBlocked && browserCall
+          ? {
+              severity: "high",
+              category: "functional",
+              summary: `Blocked potentially destructive submission (${browserCall.name}) requiring confirmation`,
+            }
+          : null);
       const salience =
         typeof reportArgs.salience === "number"
           ? Math.min(10, Math.max(1, Math.round(reportArgs.salience)))
@@ -748,6 +938,13 @@ async function runSinglePersona(params: {
         effectiveGoalStatus,
         extracted.modelText
       );
+
+      if (safetyBlocked && !forcedAbandonment && browserCall) {
+        actionTrace = {
+          name: "blocked_destructive_action",
+          intent: `Blocked destructive action (${browserCall.name}) requiring user confirmation (blockDestructiveSubmits enabled).`,
+        };
+      }
 
       if (forcedAbandonment) {
         voiceStyle = "frustrated and giving up";
@@ -813,13 +1010,24 @@ async function runSinglePersona(params: {
       });
       stepTtsPromises.push(ttsDonePromise);
 
-      const actionPromise =
-        !isTerminalGoal && !abortSignal?.aborted && browserCall
-          ? gameMaster.executeActionAndObserve(
-              browserCall.name,
-              browserCall.arguments,
-              stepIndex
-            )
+      const actionPromise: Promise<
+        | {
+            ok: true;
+            value: Awaited<ReturnType<PlaywrightGameMaster["executeActionAndObserve"]>>;
+          }
+        | { ok: false; error: unknown }
+      > | null =
+        !isTerminalGoal && !abortSignal?.aborted && browserCall && !safetyBlocked
+          ? gameMaster
+              .executeActionAndObserve(
+                browserCall.name,
+                browserCall.arguments,
+                stepIndex
+              )
+              .then(
+                (value) => ({ ok: true as const, value }),
+                (error: unknown) => ({ ok: false as const, error })
+              )
           : null;
 
       const stepTrace: StepTrace = {
@@ -912,7 +1120,7 @@ async function runSinglePersona(params: {
         await Promise.all([pendingAudioGate, ttsHandle.firstChunkReady]);
         if (abortSignal?.aborted) {
           if (actionPromise) {
-            await actionPromise.catch(() => undefined);
+            await actionPromise;
           }
           await finishPersonaRun("abandoned", "Run stopped by user.");
           break;
@@ -956,13 +1164,24 @@ async function runSinglePersona(params: {
         break;
       }
 
-      const obsResult = actionPromise ? await actionPromise : null;
+      let obsResult: Awaited<
+        ReturnType<PlaywrightGameMaster["executeActionAndObserve"]>
+      > | null = null;
+      if (actionPromise) {
+        const settledAction = await actionPromise;
+        if (!settledAction.ok) {
+          throw settledAction.error;
+        }
+        obsResult = settledAction.value;
+      }
       if (!obsResult) {
         gameMaster.recordTerminalStepWindow(stepIndex);
       }
 
       let nextTelemetry: GameMasterTelemetry = telemetry;
-      let actionOutcome = "Observed page without browser action";
+      let actionOutcome = safetyBlocked
+        ? "Blocked destructive action requiring confirmation; did not execute in browser."
+        : "Observed page without browser action";
 
       if (obsResult) {
         screenshotBase64 = obsResult.screenshotBase64;
@@ -1009,12 +1228,12 @@ async function runSinglePersona(params: {
     if (err instanceof SafetyFilterBlockedError) {
       await finishPersonaRun("abandoned", err.message);
     } else {
-      await finishPersonaRun(
-        "error",
-        err instanceof Error ? err.message : String(err)
-      );
+      const formatted = formatGeminiApiError(err);
+      console.error(`[agentLoop] Persona "${persona.id}" failed:`, formatted);
+      await finishPersonaRun("error", formatted);
     }
   } finally {
+    teardownStarted = true;
     await pendingAudioGate.catch(() => undefined);
     voiceSession?.close();
     voiceSession = null;
@@ -1027,8 +1246,12 @@ async function runSinglePersona(params: {
 export function startStressTestRun(params: {
   run: StressTestRun;
   apiKeyOverride?: string;
+  targetConfig?: TargetSiteConfig | null;
+  ssrfOptions?: { requestOrigin?: string; allowPrivate?: boolean };
 }): void {
-  const { run, apiKeyOverride } = params;
+  const { run, apiKeyOverride, ssrfOptions } = params;
+  const targetConfig = params.targetConfig ?? getRunTargetConfig(run.runId);
+  markRunActive(run.runId);
 
   void (async () => {
     try {
@@ -1043,24 +1266,34 @@ export function startStressTestRun(params: {
           if (abortSignal?.aborted) {
             break;
           }
-          await runSinglePersona({ run, persona, ai });
+          await runSinglePersona({ run, persona, ai, targetConfig, ssrfOptions });
         }
       } else {
         await Promise.all(
           run.personas.map((persona) =>
-            runSinglePersona({ run, persona, ai })
+            runSinglePersona({ run, persona, ai, targetConfig, ssrfOptions })
           )
         );
       }
 
-      run.status = abortSignal?.aborted ? "stopped" : "completed";
+      const personaStates = Object.values(run.personaRuns);
+      const allPersonasErrored =
+        personaStates.length > 0 && personaStates.every((p) => p.status === "error");
+      run.status = abortSignal?.aborted
+        ? "stopped"
+        : allPersonasErrored
+          ? "error"
+          : "completed";
       run.completedAt = new Date().toISOString();
+      run.synthesis = buildDeterministicSynthesis(run);
+
       await saveRun(run);
       emitRunEvent(run.runId, { type: "run_complete", run });
     } catch (err: unknown) {
       run.status = "error";
       run.completedAt = new Date().toISOString();
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatGeminiApiError(err);
+      console.error(`[agentLoop] Run ${run.runId} failed fatally:`, message);
       for (const personaRun of Object.values(run.personaRuns)) {
         if (personaRun.status === "pending" || personaRun.status === "running") {
           personaRun.status = "error";
@@ -1070,6 +1303,9 @@ export function startStressTestRun(params: {
       }
       await saveRun(run).catch(() => undefined);
       emitRunEvent(run.runId, { type: "run_complete", run });
+    } finally {
+      markRunInactive(run.runId);
+      clearRunEvents(run.runId);
     }
   })();
 }

@@ -3,6 +3,10 @@ import {
   getBrowserWarmupStatus,
   warmupSharedBrowser,
 } from "@/lib/browser/gameMaster";
+import {
+  getTrustedRequestOrigin,
+  validateTargetUrl,
+} from "@/lib/security/ssrf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +27,15 @@ export async function POST(request: Request): Promise<NextResponse> {
         "targetUrl" in body &&
         typeof (body as { targetUrl?: unknown }).targetUrl === "string"
       ) {
-        targetUrl = (body as { targetUrl: string }).targetUrl;
+        const candidate = (body as { targetUrl: string }).targetUrl;
+        try {
+          const validated = await validateTargetUrl(candidate, {
+            requestOrigin: getTrustedRequestOrigin(request),
+          });
+          targetUrl = validated.toString();
+        } catch {
+          targetUrl = undefined;
+        }
       }
     }
   } catch {

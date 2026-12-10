@@ -1,11 +1,93 @@
 @import "tailwindcss";
 
-:root {
+:root,
+[data-theme="paper"] {
+  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+  --pp-bg: #F6F4EF;
+  --pp-surface: #FDFCFA;
+  --pp-surface-2: #EDEAE1;
+  --pp-surface-3: #E3DFD4;
+  --pp-ink: #111110;
+  --pp-ink-muted: #5C5952;
+  --pp-ink-faint: #8A857B;
+  --pp-rule: #DDD7CB;
+  --pp-rule-strong: #C5BEB0;
+  --pp-accent: #E5481F;
+  --pp-accent-hover: #CC3D18;
+  --pp-accent-soft: rgba(229, 72, 31, 0.1);
+  --pp-accent-ink: #FDFCFA;
+  --pp-pass: #1E7A56;
+  --pp-pass-soft: rgba(30, 122, 86, 0.12);
+  --pp-warn: #B4690E;
+  --pp-warn-soft: rgba(180, 105, 14, 0.12);
+  --pp-fail: #C82828;
+  --pp-fail-soft: rgba(200, 40, 40, 0.1);
+  --pp-stage-bg: #EAE6DC;
+  --pp-shadow: 0 1px 2px rgba(17, 17, 16, 0.04), 0 8px 24px rgba(17, 17, 16, 0.05);
+}
+
+[data-theme="booth"] {
   color-scheme: dark;
+  --pp-bg: #0F0E0D;
+  --pp-surface: #171513;
+  --pp-surface-2: #211E1B;
+  --pp-surface-3: #2B2723;
+  --pp-ink: #F3EFE6;
+  --pp-ink-muted: #A49D91;
+  --pp-ink-faint: #746E64;
+  --pp-rule: #2D2924;
+  --pp-rule-strong: #413B34;
+  --pp-accent: #E89B3C;
+  --pp-accent-hover: #F2AA4E;
+  --pp-accent-soft: rgba(232, 155, 60, 0.14);
+  --pp-accent-ink: #111110;
+  --pp-pass: #3BA578;
+  --pp-pass-soft: rgba(59, 165, 120, 0.14);
+  --pp-warn: #E89B3C;
+  --pp-warn-soft: rgba(232, 155, 60, 0.14);
+  --pp-fail: #E5481F;
+  --pp-fail-soft: rgba(229, 72, 31, 0.14);
+  --pp-stage-bg: #090807;
+  --pp-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.45);
 }
 
 body {
-  background: #09090b;
-  color: #f4f4f5;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--pp-bg);
+  color: var(--pp-ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-surface {
+  background-color: var(--pp-surface);
+  border-color: var(--pp-rule);
+}
+
+.pp-surface-2 {
+  background-color: var(--pp-surface-2);
+  border-color: var(--pp-rule);
+}
+
+.pp-rule {
+  border-color: var(--pp-rule);
+}
+
+.pp-btn-accent {
+  background-color: var(--pp-accent);
+  color: var(--pp-accent-ink);
+}
+
+.pp-btn-accent:hover:not(:disabled) {
+  background-color: var(--pp-accent-hover);
 }

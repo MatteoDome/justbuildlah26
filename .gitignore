@@ -1,0 +1,22 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+
+# testing
+/coverage
+/playwright-report
+/test-results
+
+# local data & env
+.env*.local
+.data/
+.data-e2e/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+judges-qa-prep.md

@@ -176,7 +176,8 @@ export function updateAffectState(
     activeSignals.push(`${telemetry.overflowElements} overflow element(s)`);
   }
 
-  const rawDelta = llmFrustrationDelta + telemetryPenalty;
+  const safeLlmDelta = Number.isFinite(llmFrustrationDelta) ? llmFrustrationDelta : 0;
+  const rawDelta = safeLlmDelta + telemetryPenalty;
   const patienceMultiplier = 1 + (100 - persona.patienceBudget) / 100;
   const scaledDelta =
     rawDelta > 0

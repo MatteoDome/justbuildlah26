@@ -1,31 +1,47 @@
+import type { LookupOptions, LookupAddress } from "node:dns";
 import * as dns from "node:dns/promises";
 import * as fs from "node:fs/promises";
+import * as http from "node:http";
+import * as https from "node:https";
 import * as net from "node:net";
 import * as path from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { chromium, type Browser, type BrowserContext, type Cookie, type Page } from "playwright";
+import { APP_CONFIG } from "@/lib/config";
 import {
   getVideosBaseDir,
   processPersonaVideo,
   type StepVideoWindow,
   type VideoSegment,
 } from "@/lib/browser/videoProcessor";
+import {
+  getRegistrableSite,
+  isSameRegistrableDomain,
+  validateAndResolveTargetUrl,
+  validateTargetUrl,
+} from "@/lib/security/ssrf";
+import { sanitizePathSegment } from "@/lib/storage/assetStore";
 import type {
+  AccessibilityIssue,
+  AccessibilityTelemetry,
   ConcordiaPersona,
+  CoreWebVitals,
   GameMasterTelemetry,
   NetworkErrorRecord,
   PersonaActionTrace,
   PersonaVideoMetadata,
   StepTrace,
+  TargetSiteConfig,
 } from "@/lib/types";
 
 const BOT_GATE_PATTERNS = [
   "verify you are human",
-  "cloudflare",
+  "attention required! | cloudflare",
+  "checking your browser before accessing",
   "cf-turnstile",
   "hcaptcha",
   "recaptcha",
   "access denied",
-  "attention required",
 ] as const;
 
 const NAVIGATION_TIMEOUT_MS = 20_000;
@@ -35,6 +51,362 @@ const VISUAL_READINESS_TIMEOUT_MS = 1_500;
 const INITIAL_VISUAL_READINESS_TIMEOUT_MS = 4_000;
 const VISUAL_READINESS_POLL_MS = 100;
 const MAX_THROTTLED_RESOURCE_LATENCY_MS = 250;
+const MAX_PINNED_BROWSER_RESPONSE_BYTES = 10 * 1024 * 1024;
+const PINNED_BROWSER_FETCH_DEADLINE_MS = 15_000;
+const MAX_REDIRECT_HOPS = 5;
+
+function normalizeHeadersLower(headers: Record<string, string>): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  for (const [key, val] of Object.entries(headers)) {
+    normalized[key.toLowerCase()] = val;
+  }
+  return normalized;
+}
+const STRIPPED_REQUEST_HEADERS = new Set([
+  "host",
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "transfer-encoding",
+  "upgrade",
+]);
+const STRIPPED_RESPONSE_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "transfer-encoding",
+  "upgrade",
+  "set-cookie",
+]);
+
+function decompressResponseBody(
+  body: Buffer,
+  contentEncoding?: string
+): { body: Buffer; decoded: boolean } {
+  const enc = (contentEncoding ?? "").trim().toLowerCase();
+  if (!enc || enc === "identity") {
+    return { body, decoded: false };
+  }
+  const opts = { maxOutputLength: MAX_PINNED_BROWSER_RESPONSE_BYTES };
+  if (enc === "gzip" || enc === "x-gzip") {
+    return { body: gunzipSync(body, opts), decoded: true };
+  }
+  if (enc === "deflate") {
+    return { body: inflateSync(body, opts), decoded: true };
+  }
+  if (enc === "br") {
+    return { body: brotliDecompressSync(body, opts), decoded: true };
+  }
+  throw new Error(`Unsupported Content-Encoding: ${enc}`);
+}
+
+export function parseSetCookieForPlaywright(
+  rawHeader: string,
+  reqUrl: string
+): Parameters<BrowserContext["addCookies"]>[0][number] | null {
+  let reqParsed: URL;
+  try {
+    reqParsed = new URL(reqUrl);
+  } catch {
+    return null;
+  }
+
+  const parts = rawHeader.split(";");
+  const nameVal = parts[0]?.trim() ?? "";
+  const eqIdx = nameVal.indexOf("=");
+  if (eqIdx <= 0) {
+    return null;
+  }
+  const name = nameVal.slice(0, eqIdx).trim();
+  const value = nameVal.slice(eqIdx + 1).trim();
+  if (!name) {
+    return null;
+  }
+
+  let domainAttr: string | undefined;
+  let invalidDomain = false;
+  let pathAttr = "/";
+  let expires: number | undefined;
+  let httpOnly = false;
+  let secure = false;
+  let sameSite: Cookie["sameSite"] | undefined;
+  const hostLower = reqParsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const registrable = getRegistrableSite(hostLower);
+
+  for (let i = 1; i < parts.length; i += 1) {
+    const attr = parts[i].trim();
+    if (!attr) continue;
+    const attrEq = attr.indexOf("=");
+    const attrName = (attrEq === -1 ? attr : attr.slice(0, attrEq)).trim().toLowerCase();
+    const attrVal = attrEq === -1 ? "" : attr.slice(attrEq + 1).trim();
+
+    if (attrName === "httponly") {
+      httpOnly = true;
+    } else if (attrName === "secure") {
+      secure = true;
+    } else if (attrName === "path" && attrVal.startsWith("/")) {
+      pathAttr = attrVal;
+    } else if (attrName === "domain" && attrVal) {
+      const normalizedDomain = attrVal.replace(/^\.+/, "").toLowerCase().replace(/\.+$/, "");
+      if (
+        net.isIP(hostLower) !== 0 ||
+        !normalizedDomain.includes(".") ||
+        !(
+          normalizedDomain === registrable ||
+          normalizedDomain.endsWith(`.${registrable}`)
+        ) ||
+        !(
+          hostLower === normalizedDomain ||
+          hostLower.endsWith(`.${normalizedDomain}`)
+        )
+      ) {
+        invalidDomain = true;
+      } else {
+        domainAttr = normalizedDomain;
+      }
+    } else if (attrName === "max-age") {
+      const secs = Number.parseInt(attrVal, 10);
+      if (Number.isFinite(secs)) {
+        expires = secs <= 0 ? 1 : Math.floor(Date.now() / 1000) + secs;
+      }
+    } else if (attrName === "expires" && expires === undefined) {
+      const parsedMs = Date.parse(attrVal);
+      if (Number.isFinite(parsedMs)) {
+        const unixSec = Math.floor(parsedMs / 1000);
+        expires = unixSec <= 0 ? 1 : unixSec;
+      }
+    } else if (attrName === "samesite") {
+      const ss = attrVal.toLowerCase();
+      if (ss === "strict") sameSite = "Strict";
+      else if (ss === "lax") sameSite = "Lax";
+      else if (ss === "none") sameSite = "None";
+    }
+  }
+
+  if (invalidDomain) {
+    return null;
+  }
+  if (name.startsWith("__Secure-") && (reqParsed.protocol !== "https:" || !secure)) {
+    return null;
+  }
+  if (
+    name.startsWith("__Host-") &&
+    (reqParsed.protocol !== "https:" || !secure || Boolean(domainAttr) || pathAttr !== "/")
+  ) {
+    return null;
+  }
+
+  return {
+    name,
+    value,
+    ...(domainAttr
+      ? { domain: domainAttr, path: pathAttr }
+      : { url: `${reqParsed.origin}${pathAttr}` }),
+    httpOnly,
+    secure,
+    ...(expires !== undefined ? { expires } : {}),
+    ...(sameSite ? { sameSite } : {}),
+  };
+}
+
+export function isAllowedDemoStoreStaticAsset(
+  reqUrl: string,
+  method: string,
+  initialSiteUrl: string | null
+): boolean {
+  if (!initialSiteUrl) {
+    return false;
+  }
+  const upperMethod = method.toUpperCase();
+  if (upperMethod !== "GET" && upperMethod !== "HEAD") {
+    return false;
+  }
+  try {
+    const reqParsed = new URL(reqUrl);
+    const initialParsed = new URL(initialSiteUrl);
+    if (reqParsed.origin !== initialParsed.origin) {
+      return false;
+    }
+    return (
+      reqParsed.pathname.startsWith("/_next/static/") ||
+      reqParsed.pathname === "/_next/image"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function fetchPinnedBrowserResponse(params: {
+  url: URL;
+  resolvedIp: string;
+  resolvedFamily: 4 | 6;
+  method: string;
+  headers: Record<string, string>;
+  body: Buffer | null;
+}): Promise<{
+  status: number;
+  headers: Record<string, string>;
+  setCookies: string[];
+  body: Buffer;
+}> {
+  const { url, resolvedIp, resolvedFamily, method, headers, body } = params;
+  const isHttps = url.protocol === "https:";
+  const mod = isHttps ? https : http;
+  const tlsHost = url.hostname.replace(/^\[|\]$/g, "");
+  const useSni = isHttps && net.isIP(tlsHost) === 0;
+
+  const forwardHeaders: Record<string, string> = {};
+  for (const [key, val] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (!STRIPPED_REQUEST_HEADERS.has(lower)) {
+      forwardHeaders[lower] = val;
+    }
+  }
+  // Force uncompressed transport so Chromium never receives raw compressed bytes with stripped headers.
+  forwardHeaders["accept-encoding"] = "identity";
+  if (body && body.length > 0) {
+    forwardHeaders["content-length"] = String(body.length);
+  } else {
+    delete forwardHeaders["content-length"];
+  }
+
+  const pinnedLookup = (
+    _hostname: string,
+    options: LookupOptions,
+    callback: (
+      err: NodeJS.ErrnoException | null,
+      address: string | LookupAddress[],
+      family?: number
+    ) => void
+  ) => {
+    if (options && options.all) {
+      callback(null, [{ address: resolvedIp, family: resolvedFamily }]);
+    } else {
+      callback(null, resolvedIp, resolvedFamily);
+    }
+  };
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = mod.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (isHttps ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: forwardHeaders,
+        lookup: pinnedLookup as unknown as http.RequestOptions["lookup"],
+        ...(useSni ? { servername: tlsHost } : {}),
+      },
+      (res) => {
+        const resHeaders: Record<string, string> = {};
+        const setCookies: string[] = [];
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) {
+            continue;
+          }
+          const lowerKey = k.toLowerCase();
+          if (lowerKey === "set-cookie") {
+            if (Array.isArray(v)) {
+              setCookies.push(...v);
+            } else {
+              setCookies.push(v);
+            }
+            continue;
+          }
+          if (STRIPPED_RESPONSE_HEADERS.has(lowerKey)) {
+            continue;
+          }
+          resHeaders[lowerKey] = Array.isArray(v) ? v.join(", ") : v;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+
+        res.on("data", (chunk: Buffer | string) => {
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          total += buf.length;
+          if (total > MAX_PINNED_BROWSER_RESPONSE_BYTES) {
+            clearTimeout(deadlineTimer);
+            req.destroy();
+            res.destroy();
+            if (!settled) {
+              settled = true;
+              reject(new Error("Response exceeded maximum allowed byte limit."));
+            }
+            return;
+          }
+          chunks.push(buf);
+        });
+
+        res.on("end", () => {
+          clearTimeout(deadlineTimer);
+          if (!settled) {
+            settled = true;
+            try {
+              const status = res.statusCode ?? 200;
+              const rawBody = Buffer.concat(chunks);
+              const allowEmptyCompressed =
+                rawBody.length === 0 &&
+                (method.toUpperCase() === "HEAD" || status === 204 || status === 304);
+              if (allowEmptyCompressed) {
+                delete resHeaders["content-encoding"];
+                resolve({
+                  status,
+                  headers: resHeaders,
+                  setCookies,
+                  body: rawBody,
+                });
+                return;
+              }
+              const { body: decodedBody, decoded } = decompressResponseBody(
+                rawBody,
+                resHeaders["content-encoding"]
+              );
+              if (decoded) {
+                delete resHeaders["content-encoding"];
+                resHeaders["content-length"] = String(decodedBody.length);
+              }
+              resolve({
+                status,
+                headers: resHeaders,
+                setCookies,
+                body: decodedBody,
+              });
+            } catch (decodeErr) {
+              reject(decodeErr instanceof Error ? decodeErr : new Error(String(decodeErr)));
+            }
+          }
+        });
+
+        res.on("error", (err) => {
+          clearTimeout(deadlineTimer);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+      }
+    );
+
+    const deadlineTimer = setTimeout(() => {
+      req.destroy(new Error("Pinned browser fetch deadline exceeded"));
+    }, PINNED_BROWSER_FETCH_DEADLINE_MS);
+
+    req.on("error", (err) => {
+      clearTimeout(deadlineTimer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    if (body && body.length > 0) {
+      req.write(body);
+    }
+    req.end();
+  });
+}
 const THROTTLED_RESOURCE_TYPES = new Set(["document", "xhr", "fetch"]);
 const DEFAULT_SCROLL_DELTA = 400;
 const DEFAULT_WAIT_MS = 800;
@@ -59,46 +431,6 @@ const CONSOLE_NOISE_SUBSTRINGS = [
   "failed to load resource: the server responded with a status of 429",
 ] as const;
 
-const TWO_LEVEL_PUBLIC_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "gov.uk",
-  "com.sg",
-  "org.sg",
-  "edu.sg",
-  "gov.sg",
-  "com.au",
-  "net.au",
-  "org.au",
-  "co.jp",
-  "ne.jp",
-  "co.nz",
-  "com.br",
-  "com.hk",
-  "com.tw",
-]);
-
-function normalizeHost(hostname: string): string {
-  const lower = hostname.trim().toLowerCase();
-  return lower === "127.0.0.1" || lower === "::1" ? "localhost" : lower;
-}
-
-function getRegistrableDomain(hostname: string): string {
-  const host = normalizeHost(hostname);
-  if (net.isIP(host) !== 0) {
-    return host;
-  }
-  const parts = host.split(".").filter(Boolean);
-  if (parts.length <= 2) {
-    return host;
-  }
-  const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
-  if (TWO_LEVEL_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
-    return `${parts[parts.length - 3]}.${lastTwo}`;
-  }
-  return lastTwo;
-}
-
 /**
  * Checks whether a network URL belongs to the same first-party origin or
  * registrable site as the active page URL, filtering third-party ad/tracker calls.
@@ -112,11 +444,7 @@ export function isFirstPartyUrl(requestUrl: string, pageUrl: string): boolean {
     if (!pageUrl || pageUrl === "about:blank") {
       return true;
     }
-    const page = new URL(pageUrl);
-    if (normalizeHost(req.hostname) === normalizeHost(page.hostname)) {
-      return true;
-    }
-    return getRegistrableDomain(req.hostname) === getRegistrableDomain(page.hostname);
+    return isSameRegistrableDomain(requestUrl, pageUrl);
   } catch {
     return false;
   }
@@ -448,6 +776,14 @@ export class PlaywrightGameMaster {
   private activeSegments: VideoSegment[] = [];
   private stepWindows: StepVideoWindow[] = [];
   private videoFinalized = false;
+  private targetConfig: TargetSiteConfig | null = null;
+  private ssrfOptions: {
+    enforceSsrf?: boolean;
+    requestOrigin?: string;
+    allowPrivate?: boolean;
+  } = {};
+  private initialSiteUrl: string | null = null;
+  private initialIsDemoStore = false;
 
   private elapsedVideoSec(): number {
     return this.videoStartEpochMs > 0
@@ -457,7 +793,15 @@ export class PlaywrightGameMaster {
 
   async launch(
     persona: ConcordiaPersona,
-    options?: { recordVideoRunId?: string }
+    options?: {
+      recordVideoRunId?: string;
+      targetConfig?: TargetSiteConfig | null;
+      ssrfOptions?: {
+        enforceSsrf?: boolean;
+        requestOrigin?: string;
+        allowPrivate?: boolean;
+      };
+    }
   ): Promise<void> {
     if (this.browser || this.context) {
       await this.close();
@@ -469,6 +813,10 @@ export class PlaywrightGameMaster {
     this.networkActivityCount = 0;
     this.pendingRequests = 0;
     this.recordVideoRunId = options?.recordVideoRunId ?? null;
+    this.targetConfig = options?.targetConfig ?? null;
+    this.ssrfOptions = options?.ssrfOptions ?? {};
+    this.initialSiteUrl = null;
+    this.initialIsDemoStore = false;
     this.rawVideoDir = null;
     this.videoStartEpochMs = 0;
     this.lastViewReadySec = 0;
@@ -485,11 +833,12 @@ export class PlaywrightGameMaster {
         height: persona.deviceChaos.viewportHeight,
       },
       isMobile: persona.deviceChaos.isMobile,
+      serviceWorkers: "block",
     };
 
     if (this.recordVideoRunId) {
-      const safeRunId = path.basename(this.recordVideoRunId).replace(/[^a-zA-Z0-9._-]/g, "_");
-      const safePersonaId = path.basename(persona.id).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const safeRunId = sanitizePathSegment(this.recordVideoRunId, "run");
+      const safePersonaId = sanitizePathSegment(persona.id, "persona");
       this.rawVideoDir = path.join(getVideosBaseDir(), safeRunId, `${safePersonaId}-raw`);
       await fs.mkdir(this.rawVideoDir, { recursive: true });
       contextOptions.recordVideo = {
@@ -502,7 +851,26 @@ export class PlaywrightGameMaster {
     }
 
     this.context = await this.browser.newContext(contextOptions);
+    if (this.targetConfig?.cookies && this.targetConfig.cookies.length > 0) {
+      for (const c of this.targetConfig.cookies) {
+        const entry = {
+          name: c.name,
+          value: c.value,
+          ...(c.url ? { url: c.url } : { domain: c.domain || "localhost", path: c.path || "/" }),
+        };
+        try {
+          await this.context.addCookies([entry]);
+        } catch {
+          // Ignore malformed staging cookies so valid cookies and launch proceed.
+        }
+      }
+    }
     this.page = await this.context.newPage();
+    this.context.on("page", (popup) => {
+      if (popup !== this.page) {
+        void popup.close().catch(() => undefined);
+      }
+    });
     this.videoStartEpochMs = Date.now();
     this.lastViewReadySec = 0;
     this.initialLandingSec = 0;
@@ -564,20 +932,382 @@ export class PlaywrightGameMaster {
       });
     });
 
+    let cdpThrottled = false;
     if (persona.deviceChaos.networkLatencyMs > 0) {
+      try {
+        const cdp = await this.context.newCDPSession(this.page);
+        await cdp.send("Network.enable");
+        await cdp.send("Network.emulateNetworkConditions", {
+          offline: false,
+          latency: persona.deviceChaos.networkLatencyMs,
+          downloadThroughput: persona.deviceChaos.isMobile ? 750_000 : 3_000_000,
+          uploadThroughput: persona.deviceChaos.isMobile ? 250_000 : 1_500_000,
+        });
+        cdpThrottled = true;
+      } catch {
+        cdpThrottled = false;
+      }
+    }
+
+    const customHeaders = this.targetConfig?.headers;
+    const lowerCustomHeaders = customHeaders ? normalizeHeadersLower(customHeaders) : undefined;
+    const hasCustomHeaders = Boolean(
+      lowerCustomHeaders && Object.keys(lowerCustomHeaders).length > 0
+    );
+    const needsFallbackLatency = persona.deviceChaos.networkLatencyMs > 0 && !cdpThrottled;
+    const needsRouteHandler =
+      this.ssrfOptions.enforceSsrf ||
+      Boolean(this.targetConfig?.domainLock) ||
+      hasCustomHeaders ||
+      needsFallbackLatency;
+
+    // Explicit WebSocket interception: fail closed under SSRF sandbox to eliminate
+    // unpinned WebSocket DNS-rebinding TOCTOU and local network access conflicts.
+    if (this.ssrfOptions.enforceSsrf || this.targetConfig?.domainLock) {
+      const effectiveAllowPrivate =
+        this.ssrfOptions.allowPrivate ?? APP_CONFIG.allowPrivateNetworkTargets;
+      await this.context.routeWebSocket(/.*/, async (ws) => {
+        if (this.ssrfOptions.enforceSsrf && !effectiveAllowPrivate) {
+          await ws
+            .close({ code: 1008, reason: "WebSockets blocked under SSRF sandbox" })
+            .catch(() => undefined);
+          return;
+        }
+        const rawWsUrl = ws.url();
+        const httpEquivalent = rawWsUrl
+          .replace(/^wss:/i, "https:")
+          .replace(/^ws:/i, "http:");
+        try {
+          if (
+            this.targetConfig?.domainLock &&
+            this.initialSiteUrl &&
+            !isSameRegistrableDomain(httpEquivalent, this.initialSiteUrl)
+          ) {
+            await ws.close({ code: 1008, reason: "Blocked by domainLock" }).catch(() => undefined);
+            return;
+          }
+          ws.connectToServer();
+        } catch {
+          await ws.close({ code: 1008, reason: "Blocked by SSRF policy" }).catch(() => undefined);
+        }
+      });
+    }
+
+    // Context-wide interceptor enforces DNS-pinned SSRF across redirects and popups,
+    // domain lock, first-party staging header injection, and fallback network latency emulation.
+    if (needsRouteHandler) {
       const delayMs = Math.min(
         persona.deviceChaos.networkLatencyMs,
         MAX_THROTTLED_RESOURCE_LATENCY_MS
       );
-      await this.page.route("**/*", async (route) => {
-        const resourceType = route.request().resourceType();
-        if (THROTTLED_RESOURCE_TYPES.has(resourceType)) {
+      await this.context.route("**/*", async (route) => {
+        const req = route.request();
+        const reqUrl = req.url();
+        const isHttp = reqUrl.startsWith("http://") || reqUrl.startsWith("https://");
+        const effectiveSsrfOptions =
+          this.initialSiteUrl && !this.initialIsDemoStore
+            ? { ...this.ssrfOptions, requestOrigin: undefined }
+            : this.ssrfOptions;
+
+        let resolvedTarget: Awaited<ReturnType<typeof validateAndResolveTargetUrl>> | null = null;
+        if (isHttp) {
+          const isDemoStaticAsset =
+            this.initialIsDemoStore &&
+            isAllowedDemoStoreStaticAsset(reqUrl, req.method(), this.initialSiteUrl);
+
+          if (!isDemoStaticAsset && effectiveSsrfOptions.enforceSsrf) {
+            try {
+              resolvedTarget = await validateAndResolveTargetUrl(reqUrl, effectiveSsrfOptions);
+            } catch {
+              await route.abort("blockedbyclient").catch(() => undefined);
+              return;
+            }
+          }
+
+          if (
+            req.isNavigationRequest() &&
+            this.targetConfig?.domainLock &&
+            this.initialSiteUrl &&
+            !isSameRegistrableDomain(reqUrl, this.initialSiteUrl)
+          ) {
+            await route.abort("blockedbyclient").catch(() => undefined);
+            return;
+          }
+        }
+
+        if (needsFallbackLatency && THROTTLED_RESOURCE_TYPES.has(req.resourceType())) {
           await sleep(delayMs);
         }
+
+        const applySetCookies = async (setCookies: string[], cookieReqUrl: string) => {
+          if (setCookies.length === 0 || !this.context) {
+            return;
+          }
+          for (const rawCookie of setCookies) {
+            const parsedCookie = parseSetCookieForPlaywright(rawCookie, cookieReqUrl);
+            if (parsedCookie) {
+              try {
+                await this.context.addCookies([parsedCookie]);
+              } catch {
+                // Skip cookies rejected by Chromium CDP so valid sibling cookies and HTTP delivery succeed.
+              }
+            }
+          }
+        };
+
+        const buildMergedHeaders = (targetUrl: string, hop: number) => {
+          const inject = Boolean(
+            isHttp &&
+              hasCustomHeaders &&
+              lowerCustomHeaders &&
+              ((!this.initialSiteUrl && req.isNavigationRequest() && hop === 0) ||
+                (this.initialSiteUrl && isSameRegistrableDomain(targetUrl, this.initialSiteUrl)))
+          );
+          if (!inject || !lowerCustomHeaders) {
+            return undefined;
+          }
+          return { ...normalizeHeadersLower(req.headers()), ...lowerCustomHeaders };
+        };
+
         try {
-          await route.continue();
+          if (isHttp && (this.ssrfOptions.enforceSsrf || this.targetConfig?.domainLock)) {
+            let currentUrl = reqUrl;
+            let currentMethod = req.method();
+            let currentBody: Buffer | null = req.postDataBuffer();
+            let currentResolved = resolvedTarget;
+            let initialOrigin: string | null = null;
+            try {
+              initialOrigin = new URL(reqUrl).origin;
+            } catch {
+              initialOrigin = null;
+            }
+
+            for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+              if (hop > 0) {
+                if (!currentUrl.startsWith("http://") && !currentUrl.startsWith("https://")) {
+                  await route.abort("blockedbyclient").catch(() => undefined);
+                  return;
+                }
+                const isHopDemoStaticAsset =
+                  this.initialIsDemoStore &&
+                  isAllowedDemoStoreStaticAsset(currentUrl, currentMethod, this.initialSiteUrl);
+                if (!isHopDemoStaticAsset && effectiveSsrfOptions.enforceSsrf) {
+                  try {
+                    currentResolved = await validateAndResolveTargetUrl(
+                      currentUrl,
+                      effectiveSsrfOptions
+                    );
+                  } catch {
+                    await route.abort("blockedbyclient").catch(() => undefined);
+                    return;
+                  }
+                } else {
+                  currentResolved = null;
+                }
+
+                if (
+                  req.isNavigationRequest() &&
+                  this.targetConfig?.domainLock &&
+                  this.initialSiteUrl &&
+                  !isSameRegistrableDomain(currentUrl, this.initialSiteUrl)
+                ) {
+                  await route.abort("blockedbyclient").catch(() => undefined);
+                  return;
+                }
+              }
+
+              const hopHeaders = normalizeHeadersLower(req.headers());
+              if (hop > 0) {
+                delete hopHeaders.host;
+                delete hopHeaders.cookie;
+                let hopOrigin: string | null = null;
+                try {
+                  hopOrigin = new URL(currentUrl).origin;
+                } catch {
+                  hopOrigin = null;
+                }
+                if (hopOrigin !== initialOrigin) {
+                  delete hopHeaders.authorization;
+                  delete hopHeaders["proxy-authorization"];
+                }
+                const upperMethod = currentMethod.toUpperCase();
+                if (upperMethod === "GET" || upperMethod === "HEAD") {
+                  delete hopHeaders["content-length"];
+                  delete hopHeaders["content-type"];
+                }
+              }
+
+              const mergedForHop = buildMergedHeaders(currentUrl, hop);
+              if (mergedForHop && lowerCustomHeaders) {
+                Object.assign(hopHeaders, lowerCustomHeaders);
+              }
+
+              if (!hopHeaders.cookie && this.context) {
+                const ctxCookies = await this.context.cookies(currentUrl).catch(() => []);
+                if (ctxCookies.length > 0) {
+                  hopHeaders.cookie = ctxCookies.map((c) => `${c.name}=${c.value}`).join("; ");
+                }
+              }
+
+              const usePinnedFetch = Boolean(
+                currentResolved &&
+                  !currentResolved.isLocalDemoStore &&
+                  currentResolved.resolvedIp &&
+                  this.ssrfOptions.enforceSsrf
+              );
+
+              if (usePinnedFetch && currentResolved) {
+                const upperMethod = currentMethod.toUpperCase();
+                const pinnedRes = await fetchPinnedBrowserResponse({
+                  url: currentResolved.url,
+                  resolvedIp: currentResolved.resolvedIp!,
+                  resolvedFamily: currentResolved.resolvedFamily ?? 4,
+                  method: currentMethod,
+                  headers: hopHeaders,
+                  body: upperMethod === "GET" || upperMethod === "HEAD" ? null : currentBody,
+                });
+
+                const location = pinnedRes.headers.location;
+                const isRedirect =
+                  pinnedRes.status >= 300 &&
+                  pinnedRes.status < 400 &&
+                  pinnedRes.status !== 304 &&
+                  Boolean(location);
+
+                await applySetCookies(pinnedRes.setCookies, currentUrl);
+
+                if (isRedirect) {
+                  if (hop === MAX_REDIRECT_HOPS) {
+                    await route.abort("blockedbyclient").catch(() => undefined);
+                    return;
+                  }
+                  let nextUrl: string;
+                  try {
+                    nextUrl = new URL(location!, currentUrl).toString();
+                  } catch {
+                    await route.abort("blockedbyclient").catch(() => undefined);
+                    return;
+                  }
+                  if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+                    await route.abort("blockedbyclient").catch(() => undefined);
+                    return;
+                  }
+                  if (
+                    pinnedRes.status === 303 ||
+                    ((pinnedRes.status === 301 || pinnedRes.status === 302) &&
+                      currentMethod.toUpperCase() === "POST")
+                  ) {
+                    currentMethod = "GET";
+                    currentBody = null;
+                  }
+                  currentUrl = nextUrl;
+                  continue;
+                }
+
+                await route.fulfill({
+                  status: pinnedRes.status,
+                  headers: pinnedRes.headers,
+                  body: pinnedRes.body,
+                });
+                return;
+              }
+
+              const upperMethod = currentMethod.toUpperCase();
+              const response = await route.fetch({
+                url: currentUrl,
+                method: currentMethod,
+                headers: hopHeaders,
+                ...(currentBody && upperMethod !== "GET" && upperMethod !== "HEAD"
+                  ? { postData: currentBody }
+                  : {}),
+                maxRedirects: 0,
+              });
+
+              const status = response.status();
+              const headerEntries = response.headersArray();
+              let location: string | undefined;
+              const setCookies: string[] = [];
+              for (const entry of headerEntries) {
+                const lower = entry.name.toLowerCase();
+                if (lower === "location" && location === undefined) {
+                  location = entry.value;
+                } else if (lower === "set-cookie") {
+                  setCookies.push(entry.value);
+                }
+              }
+
+              const isRedirect =
+                status >= 300 && status < 400 && status !== 304 && Boolean(location);
+
+              if (isRedirect) {
+                await applySetCookies(setCookies, currentUrl);
+                if (hop === MAX_REDIRECT_HOPS) {
+                  await route.abort("blockedbyclient").catch(() => undefined);
+                  return;
+                }
+                let nextUrl: string;
+                try {
+                  nextUrl = new URL(location!, currentUrl).toString();
+                } catch {
+                  await route.abort("blockedbyclient").catch(() => undefined);
+                  return;
+                }
+                if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+                  await route.abort("blockedbyclient").catch(() => undefined);
+                  return;
+                }
+                if (
+                  status === 303 ||
+                  ((status === 301 || status === 302) && currentMethod.toUpperCase() === "POST")
+                ) {
+                  currentMethod = "GET";
+                  currentBody = null;
+                }
+                currentUrl = nextUrl;
+                continue;
+              }
+
+              if (hop === 0) {
+                await route.fulfill({ response });
+                return;
+              }
+
+              await applySetCookies(setCookies, currentUrl);
+              const finalBody = await response.body();
+              const finalHeaders: Record<string, string> = {};
+              for (const entry of headerEntries) {
+                const lower = entry.name.toLowerCase();
+                if (
+                  lower === "set-cookie" ||
+                  lower === "transfer-encoding" ||
+                  lower === "content-encoding" ||
+                  lower === "content-length"
+                ) {
+                  continue;
+                }
+                finalHeaders[lower] =
+                  finalHeaders[lower] !== undefined
+                    ? `${finalHeaders[lower]}, ${entry.value}`
+                    : entry.value;
+              }
+              finalHeaders["content-length"] = String(finalBody.length);
+              await route.fulfill({
+                status,
+                headers: finalHeaders,
+                body: finalBody,
+              });
+              return;
+            }
+          } else {
+            const mergedHeaders = buildMergedHeaders(reqUrl, 0);
+            if (mergedHeaders) {
+              await route.continue({ headers: mergedHeaders });
+            } else {
+              await route.fallback();
+            }
+          }
         } catch {
-          // Route may be aborted if the page or context closes during the simulated delay.
+          await route.abort("failed").catch(() => undefined);
         }
       });
     }
@@ -587,9 +1317,18 @@ export class PlaywrightGameMaster {
     url: string
   ): Promise<{ screenshotBase64: string; telemetry: GameMasterTelemetry }> {
     const { page, persona } = this.requireActiveSession();
+    let targetUrl = url;
+    if (this.ssrfOptions.enforceSsrf) {
+      const resolved = await validateAndResolveTargetUrl(url, this.ssrfOptions);
+      targetUrl = resolved.url.toString();
+      this.initialIsDemoStore = resolved.isLocalDemoStore;
+    } else {
+      this.initialIsDemoStore = false;
+    }
+    this.initialSiteUrl = targetUrl;
     const startTime = Date.now();
 
-    await page.goto(url, {
+    await page.goto(targetUrl, {
       waitUntil: "domcontentloaded",
       timeout: NAVIGATION_TIMEOUT_MS,
     });
@@ -1132,7 +1871,17 @@ export class PlaywrightGameMaster {
         if (!targetUrl) {
           throw new Error('Action "navigate" requires a string "url" argument.');
         }
-        await page.goto(targetUrl, {
+        const resolvedNavUrl = this.ssrfOptions.enforceSsrf
+          ? (await validateTargetUrl(targetUrl, this.ssrfOptions)).toString()
+          : targetUrl;
+        if (
+          this.targetConfig?.domainLock &&
+          this.initialSiteUrl &&
+          !isSameRegistrableDomain(resolvedNavUrl, this.initialSiteUrl)
+        ) {
+          throw new Error("Navigation blocked by workspace domain lock.");
+        }
+        await page.goto(resolvedNavUrl, {
           waitUntil: "domcontentloaded",
           timeout: NAVIGATION_TIMEOUT_MS,
         });
@@ -1176,62 +1925,138 @@ export class PlaywrightGameMaster {
     loadTimeMs: number,
     deadClickDetected: boolean
   ): Promise<GameMasterTelemetry> {
-    const { url, title, bodyText, overflowElements } = await safePageOp(
-      page,
-      async () => {
-        const currentUrl = page.url();
-        const currentTitle = await page.title();
-        const metrics = await page.evaluate(() => {
-          const docEl = document.documentElement;
-          const body = document.body;
-          const clientWidth = docEl.clientWidth;
-          const docOverflowHidden =
-            window.getComputedStyle(docEl).overflowX === "hidden" ||
-            window.getComputedStyle(docEl).overflowX === "clip" ||
-            (body !== null &&
-              (window.getComputedStyle(body).overflowX === "hidden" ||
-                window.getComputedStyle(body).overflowX === "clip"));
+    const { url, title, bodyText, overflowElements, webVitals, accessibility } =
+      await safePageOp(
+        page,
+        async () => {
+          const currentUrl = page.url();
+          const currentTitle = await page.title();
+          const metrics = await page.evaluate(() => {
+            const docEl = document.documentElement;
+            const body = document.body;
+            const clientWidth = docEl.clientWidth;
+            const docOverflowHidden =
+              window.getComputedStyle(docEl).overflowX === "hidden" ||
+              window.getComputedStyle(docEl).overflowX === "clip" ||
+              (body !== null &&
+                (window.getComputedStyle(body).overflowX === "hidden" ||
+                  window.getComputedStyle(body).overflowX === "clip"));
 
-          let overflowCount =
-            !docOverflowHidden && docEl.scrollWidth > clientWidth ? 1 : 0;
+            let overflowCount =
+              !docOverflowHidden && docEl.scrollWidth > clientWidth ? 1 : 0;
 
-          if (!docOverflowHidden) {
-            const children = body?.children ?? [];
-            for (const el of children) {
-              const style = window.getComputedStyle(el);
-              if (
-                style.display === "none" ||
-                style.visibility === "hidden" ||
-                Number.parseFloat(style.opacity || "1") <= 0.05
-              ) {
-                continue;
-              }
-              const rect = el.getBoundingClientRect();
-              if (rect.width > 0 && rect.height > 0 && rect.right > clientWidth + 1) {
-                overflowCount += 1;
+            if (!docOverflowHidden) {
+              const children = body?.children ?? [];
+              for (const el of children) {
+                const style = window.getComputedStyle(el);
+                if (
+                  style.display === "none" ||
+                  style.visibility === "hidden" ||
+                  Number.parseFloat(style.opacity || "1") <= 0.05
+                ) {
+                  continue;
+                }
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0 && rect.right > clientWidth + 1) {
+                  overflowCount += 1;
+                }
               }
             }
-          }
 
+            const navEntry = performance.getEntriesByType("navigation")[0] as
+              | PerformanceNavigationTiming
+              | undefined;
+            const ttfbMs = navEntry
+              ? Math.max(0, Math.round(navEntry.responseStart - navEntry.requestStart))
+              : 0;
+            const paintEntries = performance.getEntriesByType("paint");
+            const fcp = paintEntries.find((e) => e.name === "first-contentful-paint");
+            const lcpMs = fcp ? Math.round(fcp.startTime) : undefined;
+
+            const a11yIssues: AccessibilityIssue[] = [];
+            let missingAltCount = 0;
+            let unlabeledButtonsCount = 0;
+            let unlabeledInputsCount = 0;
+
+            for (const img of document.querySelectorAll("img")) {
+              const alt = img.getAttribute("alt");
+              if (alt === null) {
+                missingAltCount += 1;
+              }
+            }
+            if (missingAltCount > 0) {
+              a11yIssues.push({
+                code: "missing_alt",
+                count: missingAltCount,
+                sample: `${missingAltCount} <img> element(s) missing alt attribute`,
+              });
+            }
+
+            for (const btn of document.querySelectorAll("button")) {
+              const text = btn.textContent?.trim() ?? "";
+              const aria = btn.getAttribute("aria-label")?.trim() ?? "";
+              const titleAttr = btn.getAttribute("title")?.trim() ?? "";
+              if (!text && !aria && !titleAttr) {
+                unlabeledButtonsCount += 1;
+              }
+            }
+            if (unlabeledButtonsCount > 0) {
+              a11yIssues.push({
+                code: "unlabeled_button",
+                count: unlabeledButtonsCount,
+                sample: `${unlabeledButtonsCount} <button> element(s) have no accessible name`,
+              });
+            }
+
+            for (const inp of document.querySelectorAll(
+              'input:not([type="hidden"]), select, textarea'
+            )) {
+              const id = inp.getAttribute("id");
+              const hasLabel = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+              const aria = inp.getAttribute("aria-label")?.trim() ?? "";
+              const wrapped = Boolean(inp.closest("label"));
+              if (!hasLabel && !aria && !wrapped) {
+                unlabeledInputsCount += 1;
+              }
+            }
+            if (unlabeledInputsCount > 0) {
+              a11yIssues.push({
+                code: "unlabeled_input",
+                count: unlabeledInputsCount,
+                sample: `${unlabeledInputsCount} form control(s) lack an associated label`,
+              });
+            }
+
+            return {
+              bodyText: body?.innerText ?? "",
+              overflowElements: overflowCount,
+              webVitals: { ttfbMs, lcpMs },
+              accessibility: {
+                missingAltCount,
+                unlabeledButtonsCount,
+                unlabeledInputsCount,
+                issues: a11yIssues,
+              },
+            };
+          });
           return {
-            bodyText: body?.innerText ?? "",
-            overflowElements: overflowCount,
+            url: currentUrl,
+            title: currentTitle,
+            bodyText: metrics.bodyText,
+            overflowElements: metrics.overflowElements,
+            webVitals: metrics.webVitals as CoreWebVitals | undefined,
+            accessibility: metrics.accessibility as AccessibilityTelemetry | undefined,
           };
-        });
-        return {
-          url: currentUrl,
-          title: currentTitle,
-          bodyText: metrics.bodyText,
-          overflowElements: metrics.overflowElements,
-        };
-      },
-      {
-        url: page.url(),
-        title: "",
-        bodyText: "",
-        overflowElements: 0,
-      }
-    );
+        },
+        {
+          url: page.url(),
+          title: "",
+          bodyText: "",
+          overflowElements: 0,
+          webVitals: undefined,
+          accessibility: undefined,
+        }
+      );
 
     const botGate = detectBotGate(title, bodyText);
     const consoleErrors = this.consoleErrors.splice(0);
@@ -1247,6 +2072,8 @@ export class PlaywrightGameMaster {
       deadClickDetected,
       botGateDetected: botGate.detected,
       botGateReason: botGate.reason,
+      webVitals,
+      accessibility,
     };
   }
 

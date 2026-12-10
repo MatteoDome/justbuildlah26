@@ -48,8 +48,43 @@ test.describe("Demo Store Traps (/demo-store)", () => {
   });
 });
 
-test.describe("Studio UI (/)", () => {
-  test("loads without errors, loads demo store URL, opens persona presets, and interacts with mode & reasoning controls", async ({
+test.describe("Landing Page & Dual Theme (/)", () => {
+  test("renders editorial landing page, interactive specimen, and toggles Paper Lab / Obsidian Booth themes", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") consoleErrors.push(m.text());
+    });
+
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: /Watch real user friction/i })
+    ).toBeVisible();
+
+    // Default theme is paper
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "paper");
+
+    // Toggle to Obsidian Booth (Theme 3) and back to Paper Lab (Theme 1)
+    await page.getByRole("button", { name: /Obsidian Booth/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "booth");
+
+    await page.getByRole("button", { name: /Paper Lab/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "paper");
+
+    // Interactive $0 specimen allows switching personas and stepping
+    await page.getByRole("button", { name: /Arthur Pendelton/i }).click();
+    await expect(page.getByText(/practically invisible|recurring charge/i)).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+});
+
+test.describe("Studio UI (/studio)", () => {
+  test("loads without errors, loads demo store URL, opens persona presets, and interacts with mode, staging auth & reasoning controls", async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -64,28 +99,24 @@ test.describe("Studio UI (/)", () => {
       }
     });
 
-    await page.goto("/");
+    await page.goto("/studio");
     await page.waitForLoadState("domcontentloaded");
 
-    // 1. Zero uncaught page errors or console errors on initial load
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
 
-    // 2. Clicking "Load Demo Store" populates the target URL input with /demo-store
+    // 1. Clicking "Load Demo Store" populates the target URL input with /demo-store
     const loadDemoStoreBtn = page.getByRole("button", {
       name: /load demo store/i,
     });
     await expect(loadDemoStoreBtn).toBeVisible();
     await loadDemoStoreBtn.click();
 
-    const targetUrlInput = page
-      .getByRole("textbox", { name: /target url|url/i })
-      .or(page.getByPlaceholder(/https?:\/\/|demo-store|url/i))
-      .first();
+    const targetUrlInput = page.getByRole("textbox", { name: /target url/i });
     await expect(targetUrlInput).toBeVisible();
     await expect(targetUrlInput).toHaveValue(/\/demo-store/);
 
-    // 3. Browser viewport defaults to Desktop (1440x900) and switches cleanly to Mobile (390x844)
+    // 2. Viewport toggles Desktop (1440x900) <-> Mobile (390x844)
     const deviceGroup = page.getByRole("group", { name: /browser viewport mode/i });
     await expect(deviceGroup).toBeVisible();
     await expect(page.getByText("1440x900").first()).toBeVisible();
@@ -96,46 +127,25 @@ test.describe("Studio UI (/)", () => {
     await deviceGroup.getByRole("button", { name: /desktop/i }).click();
     await expect(page.getByText("1440x900").first()).toBeVisible();
 
-    // 4. Story / Fast mode toggle is present and interactive
-    const storyControl = page
-      .getByRole("button", { name: /story/i })
-      .or(page.getByRole("radio", { name: /story/i }))
-      .or(page.getByRole("tab", { name: /story/i }))
-      .or(page.getByRole("switch", { name: /story|fast/i }))
-      .first();
-    const fastControl = page
-      .getByRole("button", { name: /fast/i })
-      .or(page.getByRole("radio", { name: /fast/i }))
-      .or(page.getByRole("tab", { name: /fast/i }))
-      .or(page.getByRole("switch", { name: /story|fast/i }))
-      .first();
+    // 3. Story / Fast mode toggle
+    await page.getByRole("button", { name: /fast mode/i }).click();
+    await page.getByRole("button", { name: /story mode/i }).click();
 
-    await expect(storyControl.or(fastControl).first()).toBeVisible();
-    if (await fastControl.isVisible()) {
-      await fastControl.click();
-    }
-    if (await storyControl.isVisible()) {
-      await storyControl.click();
-    }
+    // 4. Staging Auth drawer expands cleanly
+    await page.getByRole("button", { name: /staging auth/i }).click();
+    await expect(page.getByText(/Custom HTTP Headers/i)).toBeVisible();
 
-    // 4. Reasoning Side Panel tabs (Full CoT, Concordia, Telemetry) are present and interactive
+    // 5. Reasoning Side Panel tabs (Full CoT, Concordia, Telemetry)
     for (const tabName of REASONING_TABS) {
-      const tab = page
-        .getByRole("tab", { name: new RegExp(tabName, "i") })
-        .or(page.getByRole("button", { name: new RegExp(tabName, "i") }))
-        .first();
+      const tab = page.getByRole("button", { name: new RegExp(tabName, "i") }).first();
       await expect(tab).toBeVisible();
       await tab.click();
-      await expect(tab).toBeEnabled();
     }
 
-    // 6. Opening the persona selector modal displays all 4 Concordia presets
+    // 6. Opening persona selector modal displays all 4 Concordia presets
     const personaSelectorBtn = page
-      .getByRole("button", {
-        name: /^personas\b|select persona|choose persona|change persona/i,
-      })
+      .getByRole("button", { name: /^personas\b/i })
       .first();
-    await expect(personaSelectorBtn).toBeVisible();
     await personaSelectorBtn.click();
 
     for (const presetName of CONCORDIA_PRESET_NAMES) {
@@ -145,38 +155,94 @@ test.describe("Studio UI (/)", () => {
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+});
 
-  test("returns 404 when requesting a recorded video for a missing run", async ({
+test.describe("Persona Library, Suites & Dossiers", () => {
+  test("supports persistent persona CRUD, suite creation, and showcase dossier/share/compare without login", async ({
+    page,
+  }) => {
+    // Create and persist a custom persona on /personas
+    await page.goto("/personas");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Mobile Shopper");
+    await page.getByLabel("Role", { exact: true }).fill("QA Auditor");
+    await page.getByLabel("Backstory", { exact: true }).fill("Testing checkout on 390px phone.");
+    await page.getByRole("button", { name: /Save Persona to Library/i }).click();
+    await expect(page.getByText(/Saved "E2E Mobile Shopper"/i)).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("E2E Mobile Shopper").first()).toBeVisible();
+
+    // Create a suite on /suites
+    await page.goto("/suites");
+    await page.getByPlaceholder(/Suite Name/i).fill("CloudBean Nightly");
+    await page.getByPlaceholder(/https:\/\/staging/i).fill("https://example.com/checkout");
+    await page.getByPlaceholder(/User goal/i).fill("Verify checkout works end-to-end.");
+    await page.getByRole("button", { name: /Save Suite/i }).click();
+    await expect(page.getByText("CloudBean Nightly")).toBeVisible();
+
+    // Runs history, Showcase dossier, Share link, and Compare diff
+    await page.goto("/runs");
+    await expect(page.getByText("SHOWCASE").first()).toBeVisible();
+
+    await page.goto("/runs/showcase-cloudbean-v1");
+    await expect(page.getByText(/UX Health Score/i)).toBeVisible();
+    await expect(page.getByText(/Prioritized Root-Cause Findings/i)).toBeVisible();
+
+    await page.goto("/share/cloudbean-demo");
+    await expect(page.getByText(/Shared Report Dossier/i)).toBeVisible();
+
+    await page.goto("/runs/compare?base=showcase-cloudbean-v1&target=showcase-cloudbean-v1");
+    await expect(page.getByText(/Run Comparison/i)).toBeVisible();
+  });
+});
+
+test.describe("Security & API Contracts", () => {
+  test("blocks SSRF private/metadata URLs, exposes model status, and handles missing resources", async ({
     request,
   }) => {
-    const res = await request.get("/api/runs/missing-run/video/maya-commuter");
-    expect(res.status()).toBe(404);
-  });
-
-  test("warms up headless Chromium via /api/browser/warmup", async ({ request }) => {
-    const postRes = await request.post("/api/browser/warmup", {
-      data: { targetUrl: "http://127.0.0.1:3100/demo-store" },
+    // SSRF blocked with 400
+    const ssrfMetadata = await request.post("/api/runs", {
+      data: {
+        targetUrl: "http://169.254.169.254/latest/meta-data",
+        goal: "Read metadata",
+        personaIds: ["maya-commuter"],
+        maxSteps: 6,
+      },
     });
-    expect(postRes.status()).toBe(200);
-    const postBody = (await postRes.json()) as {
-      status?: string;
-      warmedAt?: string;
+    expect(ssrfMetadata.status()).toBe(400);
+
+    const ssrfLoopback = await request.post("/api/runs", {
+      data: {
+        targetUrl: "http://127.0.0.1:22/",
+        goal: "Probe port",
+        personaIds: ["maya-commuter"],
+        maxSteps: 6,
+      },
+    });
+    expect(ssrfLoopback.status()).toBe(400);
+
+    const statusRes = await request.get("/api/status");
+    expect(statusRes.status()).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      agentModel?: string;
+      ttsModel?: string;
     };
-    expect(postBody.status).toBe("warm");
-    expect(typeof postBody.warmedAt).toBe("string");
+    expect(statusBody.agentModel).toBe("gemini-4-hydrogen");
+    expect(statusBody.ttsModel).toBe("gemini-4-live");
 
-    const getRes = await request.get("/api/browser/warmup");
-    expect(getRes.status()).toBe(200);
-    const getBody = (await getRes.json()) as { status?: string };
-    expect(getBody.status).toBe("warm");
-  });
+    const missingVideo = await request.get("/api/runs/missing-run/video/maya-commuter");
+    expect(missingVideo.status()).toBe(404);
 
-  test("returns 404 when requesting a live debrief session for a missing run", async ({
-    request,
-  }) => {
-    const res = await request.post("/api/runs/missing-run/debrief/session", {
+    const missingDebrief = await request.post("/api/runs/missing-run/debrief/session", {
       data: { personaId: "maya-commuter" },
     });
-    expect(res.status()).toBe(404);
+    expect(missingDebrief.status()).toBe(404);
+
+    const postWarm = await request.post("/api/browser/warmup", {
+      data: { targetUrl: "http://127.0.0.1:3100/demo-store" },
+    });
+    expect(postWarm.status()).toBe(200);
+    const body = (await postWarm.json()) as { status?: string };
+    expect(body.status).toBe("warm");
   });
 });

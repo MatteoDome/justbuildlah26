@@ -1,77 +1,76 @@
 # PersonaPulse
 
-**PersonaPulse** is an autonomous UX stress-testing studio built on **Google Gemini 4**, **Gemini 4 Live Audio**, **Playwright**, and Google DeepMind's **Concordia** cognitive architecture.
+PersonaPulse is an open-source UX stress-testing studio built on **Google Gemini 4**, **Gemini 4 Live Audio**, **Playwright**, and Google DeepMind's **Concordia** cognitive architecture.
 
-Point realistic customer personas at any live URL and watch them navigate real headless Chromium, think out loud in character, react to broken flows or UI friction, export narrated `.mp4` journey reels, and join live voice-to-voice debrief interviews after the run.
+Point realistic customer personas at a URL (or the built-in **CloudBean Demo Store** at `/demo-store`) and watch them navigate real headless Chromium, think out loud in character, flag broken flows or dark patterns, export narrated `.mp4` journey reels, compare regressions across builds, and join live voice-to-voice debrief interviews.
+
+No payment gateway, no accounts, and no database setup required: clone, add a `GEMINI_API_KEY`, and run locally with Node's built-in SQLite.
 
 ---
 
 ## Core Capabilities
 
-- **Multimodal Computer Use (`gemini-4-hydrogen`):** Inspects live `1440x900` (or mobile) Chromium screenshots each turn via the Gemini Interactions API (`interactions.create`) and executes grounded actions (`click`, `type`, `scroll`, `press_key`, `wait`) with visual click reticles.
-- **Concordia Cognitive Grounding:** Each persona runs an explicit cognitive loop (`Identity`, `Goal`, `Perception`, `AssociativeMemory`, and `AffectState`) where real browser telemetry (HTTP 4xx/5xx errors, console exceptions, dead clicks, and horizontal overflow) drives live frustration against their `patienceBudget`.
-- **Synchronized Neural Voiceover (`gemini-4-live`):** Speaks in-character 1-sentence reactions (`Aoede`, `Charon`, `Kore`, `Puck`) synchronized step-by-step with browser actions, including spoken abandonment monologues when frustration hits `100`.
-- **Live Voice-to-Voice Persona Debrief:** Click **Talk with Mic** after any run to speak directly with a persona over a bidirectional `gemini-4-live` WebSocket (`v1alpha` ephemeral auth tokens, `16 kHz` mic capture, hybrid VAD, barge-in interruption, and a `60 fps` audio-reactive orb).
-- **Story Mode & Fast Mode:**
-  - **Story Mode** runs personas sequentially and pauses for each spoken voiceover.
-  - **Fast Mode** runs up to 3 personas concurrently in isolated browser contexts with zero audio wait while synthesizing voiceovers in the background.
-- **Narrated MP4 Video Export:** Normalizes captured Chromium video at `15 fps`, trims idle pauses, and muxes every `gemini-4-live` step narration into a downloadable `.mp4` via `ffmpeg`.
-- **Custom Persona Generator (`gemini-4-argon`):** Turns plain-English descriptions into structured personas with custom patience budgets, device chaos profiles, and abandonment triggers.
-- **Built-In Demo Store (`/demo-store`):** An interactive coffee storefront intentionally seeded with realistic conversion traps (blocking newsletter modal, pre-selected recurring auto-ship dark pattern, and an HTTP `500` promo code trap).
+- **Multimodal Computer Use (`gemini-4-hydrogen`):** Drives headless Chromium via the Gemini Interactions API (`interactions.create`) with device presets (390px commuter phone, throttled networks, 150% retiree zoom, desktop revops) and destructive-action guardrails (`blockDestructiveSubmits`).
+- **Concordia Cognitive Architecture:** Tracks `Identity`, `Goal`, `Perception`, `AssociativeMemory`, and `AffectState` alongside real browser telemetry (HTTP 4xx/5xx responses, console errors, dead clicks, horizontal overflow, Core Web Vitals, and accessibility checks).
+- **Synchronized Neural Voiceover (`gemini-4-live`):** Streams in-character spoken reactions (`Aoede`, `Charon`, `Kore`, `Puck`, `Leda`, `Zephyr`, `Fenrir`, `Orus`) step by step, plus abandonment monologues when frustration hits `100`.
+- **Live Voice Debriefs:** Open **Talk with Mic** after any run to interview a persona over bidirectional `gemini-4-live` audio provisioned via ephemeral tokens constrained with `liveConnectConstraints`.
+- **Built-In Demo Store (`/demo-store`):** Ships with CloudBean Specialty Coffee Roasters - an intentionally flawed checkout with a newsletter popup trap, sticky header overlap on mobile/zoom, auto-renewing dark pattern copy, and an HTTP 500 promo code endpoint (`SAVE20`).
+- **Narrated MP4 Reels & Dossiers:** Trims idle pauses, muxes per-step WAV audio into `15 fps` MP4 replays via `ffmpeg`, supports HTTP `Range` (`206`/`416`) streaming, exports GitHub/Linear/Jira/Markdown/JSON reports, and compares before/after runs (`/runs/compare`).
+- **Dual Visual Themes:** Switch live between **Paper Lab** (`paper`) and **Obsidian Booth** (`booth`).
 
 ---
 
-## Tech Stack
+## Quick Start (Local)
 
-- **Framework:** Next.js 15 (`App Router`, React 19, TypeScript)
-- **AI & Audio:** `@google/genai` (`gemini-4-hydrogen`, `gemini-4-argon`, `gemini-4-live`)
-- **Browser Automation:** Playwright (`chromium`, warmed eagerly at server boot via `src/instrumentation.ts`)
-- **Video Processing:** `ffmpeg` (`libx264` + `aac` muxing)
-- **Validation & Testing:** Zod, Vitest (`npm run test`), Playwright E2E (`npm run test:e2e`)
-
----
-
-## Prerequisites
-
-1. Node.js 20+ and npm.
-2. `ffmpeg` installed on `PATH` (for narrated `.mp4` video export).
-3. Playwright Chromium browser binaries (`npx playwright install chromium`).
-4. A Gemini API key with access to Gemini 4 and Gemini 4 Live models.
-
----
-
-## Quick Start
-
-1. Install dependencies:
+1. Install **Node.js 22+**, **npm**, and **ffmpeg** on your `PATH`.
+2. Clone and install dependencies plus Playwright Chromium:
    ```bash
+   git clone https://github.com/<your-org>/personapulse.git
+   cd personapulse
    npm install
-   ```
-2. Install Playwright Chromium if not already installed:
-   ```bash
    npx playwright install chromium
    ```
-3. Create `.env.local` in the project root with your Gemini API key:
+3. Configure your API key (copy `.env.example` or create `.env.local`):
    ```bash
-   GEMINI_API_KEY="your-gemini-api-key"
+   cp .env.example .env.local
+   # Edit .env.local and set GEMINI_API_KEY="AIza..."
    ```
-4. Start the development server:
+   *(Alternatively, leave `.env.local` empty and paste a key per browser tab inside Studio using **API Key (BYOK)**.)*
+4. Start PersonaPulse:
    ```bash
    npm run dev
    ```
-5. Open `http://localhost:3000` in your browser.
-   - Tip: Click **Demo Store** in the setup bar (or enter `http://localhost:3000/demo-store`) to test against the built-in storefront immediately.
+5. Open [http://localhost:3000/studio?demo=1](http://localhost:3000/studio?demo=1) and click **Launch** to watch personas stress-test the built-in Demo Store, or browse [http://localhost:3000/runs/showcase-cloudbean-v1](http://localhost:3000/runs/showcase-cloudbean-v1) for the pre-recorded specimen dossier.
 
 ---
 
-## Architecture Overview
+## Docker Quick Start
 
-| Layer | Key Files | Responsibility |
-| :--- | :--- | :--- |
-| **Agent Loop & Concordia** | `src/lib/concordia/agentLoop.ts`, `components.ts`, `memory.ts`, `presets.ts` | Drives the per-step `interactions.create` loop, associative memory retrieval, frustration/abandonment math, and SSE event streaming |
-| **Browser GameMaster** | `src/lib/browser/gameMaster.ts`, `videoProcessor.ts` | Manages warm headless Chromium, isolated persona contexts, device chaos, XHR/console/overflow telemetry, and FFmpeg MP4 muxing |
-| **Gemini & Live Audio** | `src/lib/gemini/client.ts`, `voices.ts`, `personaGenerator.ts`, `src/lib/audio/liveAudioBridge.ts` | Handles `v1beta`/`v1alpha` clients, `gemini-4-live` voiceover synthesis, ephemeral Live debrief tokens, and browser `16 kHz` mic / `24 kHz` playback |
-| **API Routes** | `src/app/api/runs/...`, `personas/generate`, `browser/warmup` | Run orchestration, SSE streaming, live mode/step control, MP4 download, and debrief sessions |
-| **Studio UI** | `src/app/page.tsx`, `SetupBar.tsx`, `ViewportStage.tsx`, `ReasoningSidePanel.tsx`, `PostRunScorecard.tsx`, `DebriefDrawer.tsx` | Live stage with click reticles, Concordia Chain-of-Thought panel, triggered bug inspector with step deep-links, and voice debrief drawer |
+```bash
+docker build -t personapulse .
+docker run --rm -p 8080:8080 -e GEMINI_API_KEY="your-key" personapulse
+```
+
+---
+
+## Architecture & Security Controls
+
+- **Local-First Persistence:** Stores runs, suites, custom personas, and debrief history in `node:sqlite` (`WAL` mode) at `PERSONAPULSE_DATA_DIR/personapulse.db` with externalized media under `PERSONAPULSE_DATA_DIR/assets/<runId>/`.
+- **SSRF & Sandbox Containment:** Validates URLs against private IPv4/IPv6 ranges, pins resolved DNS IPs on outbound requests (`fetchPinnedBrowserResponse`), follows up to 5 redirect hops manually with `maxRedirects: 0`, isolates multi-tenant PaaS suffixes under `domainLock`, blocks unpinned WebSockets/service-workers/popups, and caps compressed response inflation at `10 MB`.
+- **Memory & Concurrency Bounds:** Caps active browser runs (`MAX_CONCURRENT_RUNS=4`), evicts completed in-memory runs beyond `12` entries (hydrating from SQLite on demand), skips buffering transient PCM `step_audio_chunk` frames in SSE replay history, and caps per-run event replay at `100` events.
+- **Prompt Injection Defense:** Enables `enable_prompt_injection_detection` when supported (falling back gracefully on legacy/incompatible endpoints) and blocks `require_confirmation` actions whenever `blockDestructiveSubmits` is enabled.
+
+---
+
+## Testing
+
+```bash
+npm run typecheck   # TypeScript compiler check
+npm run lint        # ESLint across src, tests, e2e
+npm run test        # Vitest unit, SSRF, Playwright, ffmpeg, and SQLite tests
+npm run build       # Production Next.js build
+npm run test:e2e    # Playwright end-to-end UI tests
+```
 
 ---
 
@@ -79,24 +78,26 @@ Point realistic customer personas at any live URL and watch them navigate real h
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | *(required)* | Gemini API key (can also be supplied per-request via UI header `x-gemini-api-key`) |
-| `GEMINI_AGENT_MODEL` | `gemini-4-hydrogen` | Multimodal Computer Use model |
-| `GEMINI_FAST_MODEL` | `gemini-4-argon` | Fast model for custom persona synthesis and text debrief fallback |
+| `GEMINI_API_KEY` | *(required unless BYOK)* | Gemini API key (can also be supplied per tab via `x-gemini-api-key`) |
+| `GEMINI_AGENT_MODEL` | `gemini-4-hydrogen` | Multimodal Computer Use model (`gemini-4-argon` is disallowed) |
+| `GEMINI_FAST_MODEL` | `gemini-4-hydrogen` | Fast text synthesis, URL analyzer, custom persona, and debrief fallback model |
 | `GEMINI_TTS_MODEL` | `gemini-4-live` | Neural voiceover and live bidirectional debrief model |
-| `DEFAULT_MAX_STEPS` | `12` | Default step budget per persona |
-| `STORY_MODE_ACK_TIMEOUT_MS` | `8000` | Safety timeout waiting for browser audio playback acknowledgment |
-| `ABANDONMENT_FRUSTRATION_THRESHOLD` | `100` | Frustration score triggering persona abandonment |
+| `GEMINI_PROMPT_INJECTION_DETECTION` | `true` | Sends `enable_prompt_injection_detection` on `computer_use` calls |
 | `GEMINI_SCREENSHOT_RESOLUTION` | `medium` | Screenshot detail sent to `interactions.create` (`low`, `medium`, `high`) |
 | `GEMINI_SERVICE_TIER` | *(unset)* | Optional Gemini tier override (`priority`, `standard`, `flex`) |
+| `DEFAULT_MAX_STEPS` | `12` | Default step budget per persona |
+| `STORY_MODE_ACK_TIMEOUT_MS` | `8000` | Timeout waiting for browser audio playback ack in Story Mode |
+| `ABANDONMENT_FRUSTRATION_THRESHOLD` | `100` | Frustration score triggering persona abandonment |
+| `PERSONAPULSE_DATA_DIR` | `.data` | Directory holding `personapulse.db` and `assets/` |
+| `ASSET_TTL_DAYS` | `14` | Days before old step assets and temp videos are pruned |
+| `MAX_CONCURRENT_RUNS` | `4` | Maximum concurrent Playwright stress-test runs on this instance |
+| `PERSONAPULSE_API_TOKEN` | *(unset)* | Optional Bearer token required on `POST /api/suites/[suiteId]/trigger` |
+| `APP_BASE_URL` | `http://localhost:${PORT or 3000}` | Canonical application origin for Demo Store SSRF exceptions |
+| `ALLOW_PRIVATE_NETWORK_TARGETS` | `false` | Allows private/loopback targets when `true` (local dev only) |
+| `TRUST_PROXY_HEADERS` | `false` | Trusts proxy host headers when `true` behind a reverse proxy |
 
 ---
 
-## Verification Commands
+## License
 
-```bash
-npm run typecheck
-npm run lint
-npm run test
-npm run build
-npm run test:e2e
-```
+MIT - see [LICENSE](LICENSE).

@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getAuthContext } from "@/lib/auth/session";
+import { getPresetById } from "@/lib/concordia/presets";
 import { createGeminiClient, MissingApiKeyError } from "@/lib/gemini/client";
 import { generateCustomPersona } from "@/lib/gemini/personaGenerator";
 import { ensurePersonaVoice } from "@/lib/gemini/voices";
-import type { ConcordiaPersona } from "@/lib/types";
+import { upsertSavedPersona } from "@/lib/store/runStore";
+import { isSafePersonaId, type ConcordiaPersona } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const GeneratePersonaRequestSchema = z.object({
   description: z.string().trim().min(1, "Persona description is required"),
+  saveToLibrary: z.boolean().optional().default(true),
 });
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -31,19 +35,29 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const apiKeyOverride = request.headers.get("x-gemini-api-key") ?? undefined;
+  const auth = getAuthContext(request);
 
   try {
-    const ai = createGeminiClient(apiKeyOverride);
+    const ai = createGeminiClient(auth.apiKeyOverride);
     const generated = await generateCustomPersona(ai, parsed.data.description);
-    const voiceId = await ensurePersonaVoice(ai, generated);
+    const rawId = generated.id;
+    const safeId =
+      !isSafePersonaId(rawId) || getPresetById(rawId)
+        ? `custom-${Date.now().toString(36)}`
+        : rawId;
+    const personaForVoice: ConcordiaPersona = { ...generated, id: safeId };
+    const voiceId = await ensurePersonaVoice(ai, personaForVoice);
     const persona: ConcordiaPersona = {
-      ...generated,
+      ...personaForVoice,
       voice: {
-        ...generated.voice,
-        voiceId: voiceId ?? generated.voice.voiceId,
+        ...personaForVoice.voice,
+        voiceId: voiceId ?? personaForVoice.voice.voiceId,
       },
     };
+
+    if (parsed.data.saveToLibrary) {
+      upsertSavedPersona(auth.ownerId, persona);
+    }
 
     return NextResponse.json({ persona }, { status: 200 });
   } catch (err: unknown) {

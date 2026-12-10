@@ -11,11 +11,11 @@ export class MissingApiKeyError extends Error {
   }
 }
 
-function normalizeApiKey(raw?: string): string {
+export function normalizeApiKey(raw?: string): string {
   if (!raw) {
     return "";
   }
-  return raw.trim().replace(/^["']|["']$/g, "").trim();
+  return raw.trim().replace(/^["'\s]+|["'\s]+$/g, "");
 }
 
 /**
@@ -27,8 +27,18 @@ function createClientWithVersion(
   apiKeyOverride?: string
 ): GoogleGenAI {
   const trimmedOverride = normalizeApiKey(apiKeyOverride);
+  if (apiKeyOverride !== undefined) {
+    if (!trimmedOverride) {
+      throw new MissingApiKeyError("Invalid or empty Gemini API key override.");
+    }
+    return new GoogleGenAI({
+      apiKey: trimmedOverride,
+      httpOptions: { apiVersion },
+    });
+  }
+
   const trimmedEnv = normalizeApiKey(process.env.GEMINI_API_KEY);
-  const apiKey = trimmedOverride || trimmedEnv;
+  const apiKey = trimmedEnv;
 
   if (!apiKey) {
     throw new MissingApiKeyError();

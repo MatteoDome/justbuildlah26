@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getAuthContext, safeTokenEqual } from "@/lib/auth/session";
 import { createGeminiClient, MissingApiKeyError } from "@/lib/gemini/client";
 import { answerPersonaDebrief } from "@/lib/gemini/personaGenerator";
 import { ensurePersonaVoice, synthesizeVoiceover } from "@/lib/gemini/voices";
-import { getRun } from "@/lib/store/runStore";
+import {
+  canUserAccessRun,
+  canUserMutateRun,
+  getRun,
+  listDebriefMessages,
+  saveDebriefMessage,
+} from "@/lib/store/runStore";
 import type { ConcordiaPersona } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -17,6 +24,34 @@ const DebriefRequestSchema = z.object({
   personaId: z.string().trim().min(1, "personaId is required"),
   question: z.string().trim().min(1, "question is required"),
 });
+
+export async function GET(
+  request: Request,
+  context: RouteContext
+): Promise<NextResponse> {
+  const { runId } = await context.params;
+  const run = await getRun(runId);
+  if (!run) {
+    return NextResponse.json({ error: "Run not found" }, { status: 404 });
+  }
+
+  const reqUrl = new URL(request.url);
+  const providedShareToken = reqUrl.searchParams.get("shareToken")?.trim() ?? "";
+  const validShareAccess = Boolean(
+    run.shareToken && safeTokenEqual(providedShareToken, run.shareToken)
+  );
+  if (!validShareAccess && !canUserAccessRun(run)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+
+  const personaId = reqUrl.searchParams.get("personaId")?.trim() ?? "";
+  if (!personaId) {
+    return NextResponse.json({ error: "personaId query parameter required" }, { status: 400 });
+  }
+
+  const messages = listDebriefMessages(runId, personaId);
+  return NextResponse.json({ messages }, { status: 200 });
+}
 
 export async function POST(
   request: Request,
@@ -47,6 +82,10 @@ export async function POST(
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
   }
 
+  const auth = getAuthContext(request);
+  if (!canUserMutateRun(run)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
   const { personaId, question } = parsed.data;
   const persona = run.personas.find((p: ConcordiaPersona) => p.id === personaId);
   const personaRun = Object.prototype.hasOwnProperty.call(run.personaRuns, personaId)
@@ -60,10 +99,8 @@ export async function POST(
     );
   }
 
-  const apiKeyOverride = request.headers.get("x-gemini-api-key") ?? undefined;
-
   try {
-    const ai = createGeminiClient(apiKeyOverride);
+    const ai = createGeminiClient(auth.apiKeyOverride);
     const { answer, speechStyle } = await answerPersonaDebrief(
       ai,
       persona,
@@ -73,8 +110,18 @@ export async function POST(
     const voiceId = persona.voice.voiceId ?? (await ensurePersonaVoice(ai, persona));
     const voiceover = await synthesizeVoiceover(ai, answer, speechStyle, voiceId, persona);
 
+    const saved = saveDebriefMessage({
+      runId,
+      personaId,
+      question,
+      answer,
+      speechStyle,
+      source: "fallback",
+    });
+
     return NextResponse.json(
       {
+        id: saved.id,
         answer,
         speechStyle,
         audioBase64: voiceover.audioBase64,

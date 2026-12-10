@@ -2,7 +2,6 @@ export const ALLOWED_GEMINI_4_MODELS = [
   "gemini-4-carbon",
   "gemini-4-neon",
   "gemini-4-hydrogen",
-  "gemini-4-argon",
   "gemini-4-live",
   "gemini-4-live-translate",
 ] as const;
@@ -31,7 +30,7 @@ export const APP_CONFIG = {
     "GEMINI_AGENT_MODEL"
   ),
   fastModel: assertGemini4Model(
-    process.env.GEMINI_FAST_MODEL || "gemini-4-argon",
+    process.env.GEMINI_FAST_MODEL || "gemini-4-hydrogen",
     "GEMINI_FAST_MODEL"
   ),
   ttsModel: assertGemini4Model(
@@ -51,4 +50,12 @@ export const APP_CONFIG = {
     | "standard"
     | "flex"
     | undefined,
+  enablePromptInjectionDetection: process.env.GEMINI_PROMPT_INJECTION_DETECTION !== "false",
+  allowPrivateNetworkTargets: process.env.ALLOW_PRIVATE_NETWORK_TARGETS === "true",
+  trustProxyHeaders: process.env.TRUST_PROXY_HEADERS === "true",
+  apiToken: process.env.PERSONAPULSE_API_TOKEN?.trim() || "",
+  appBaseUrl:
+    process.env.APP_BASE_URL || `http://localhost:${process.env.PORT || "3000"}`,
+  assetTtlDays: Number(process.env.ASSET_TTL_DAYS || 14),
+  maxConcurrentRuns: Number(process.env.MAX_CONCURRENT_RUNS || 4),
 } as const;

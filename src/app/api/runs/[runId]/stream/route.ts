@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRun, subscribeToRun } from "@/lib/store/runStore";
+import { canUserAccessRun, getRun, subscribeToRun } from "@/lib/store/runStore";
 import type { RunStreamEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -20,6 +20,10 @@ export async function GET(
 
   if (!existingRun) {
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
+  }
+
+  if (!canUserAccessRun(existingRun)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
   const encoder = new TextEncoder();

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import { sanitizePathSegment } from "@/lib/storage/assetStore";
 import type { PersonaVideoMetadata, StepTrace } from "@/lib/types";
 
 const execFileAsync = promisify(execFile);
@@ -36,11 +37,6 @@ const BYTES_PER_FRAME = SAMPLES_PER_FRAME * 2; // 3200 bytes for 16-bit mono PCM
 
 export function getVideosBaseDir(): string {
   return path.join(os.tmpdir(), "personapulse-videos");
-}
-
-function sanitizePathPart(value: string, fallback: string): string {
-  const cleaned = path.basename(value).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return cleaned.length > 0 && cleaned !== "." && cleaned !== ".." ? cleaned : fallback;
 }
 
 /**
@@ -516,8 +512,8 @@ export async function processPersonaVideo(params: {
     initialLandingSec = 0,
   } = params;
 
-  const safeRunId = sanitizePathPart(runId, "run");
-  const safePersonaId = sanitizePathPart(personaId, "persona");
+  const safeRunId = sanitizePathSegment(runId, "run");
+  const safePersonaId = sanitizePathSegment(personaId, "persona");
   const runVideoDir = path.join(getVideosBaseDir(), safeRunId);
   await fs.mkdir(runVideoDir, { recursive: true });
 

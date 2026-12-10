@@ -1,7 +1,18 @@
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { APP_CONFIG } from "@/lib/config";
+import * as os from "node:os";
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+const { isolatedDataDir } = vi.hoisted(() => {
+  const osMod = process.getBuiltinModule("node:os") as typeof import("node:os");
+  const pathMod = process.getBuiltinModule("node:path") as typeof import("node:path");
+  const dir = pathMod.join(
+    osMod.tmpdir(),
+    `personapulse-agentloop-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  process.env.PERSONAPULSE_DATA_DIR = dir;
+  return { isolatedDataDir: dir };
+});
+
 import {
   denormalizeCoord,
   detectBotGate,
@@ -14,6 +25,7 @@ import {
   extractInteractionData,
 } from "@/lib/concordia/agentLoop";
 import { PRESET_PERSONAS } from "@/lib/concordia/presets";
+import { closeDb } from "@/lib/db/sqlite";
 import {
   ackStep,
   createRunRecord,
@@ -32,11 +44,10 @@ import type { RunStreamEvent } from "@/lib/types";
 
 const createdRunIds: string[] = [];
 
-afterEach(async () => {
-  for (const runId of createdRunIds.splice(0)) {
-    const filePath = path.join(APP_CONFIG.dataDir, "runs", `${runId}.json`);
-    await fs.rm(filePath, { force: true }).catch(() => undefined);
-  }
+afterAll(async () => {
+  closeDb();
+  await fs.rm(isolatedDataDir, { recursive: true, force: true }).catch(() => undefined);
+  void os;
 });
 
 describe("runStore Story-to-Fast gate unblocking", () => {

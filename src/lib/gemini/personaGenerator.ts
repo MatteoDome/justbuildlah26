@@ -156,7 +156,7 @@ export async function generateCustomPersona(
   }
 
   const interaction = await ai.interactions.create({
-    model: APP_CONFIG.agentModel,
+    model: APP_CONFIG.fastModel,
     system_instruction:
       "You create realistic usability-testing personas for PersonaPulse. " +
       "Return a single JSON object matching the schema. Always set voice.voiceId to null.",
@@ -258,7 +258,7 @@ export async function answerPersonaDebrief(
   );
 
   const interaction = await ai.interactions.create({
-    model: APP_CONFIG.agentModel,
+    model: APP_CONFIG.fastModel,
     system_instruction: systemInstruction,
     input: `Interviewer question: ${trimmedQuestion}`,
     response_mime_type: "application/json",
@@ -268,4 +268,51 @@ export async function answerPersonaDebrief(
   const rawText = extractInteractionText(interaction);
   const parsed = parseJsonPayload(rawText);
   return DebriefResponseSchema.parse(parsed);
+}
+
+const GoalSuggestionsSchema = z.object({
+  goals: z.array(z.string().min(4)).min(1).max(5),
+  recommendedPersonaIds: z.array(z.string()).default([]),
+});
+
+const GOAL_SUGGESTIONS_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["goals", "recommendedPersonaIds"],
+  properties: {
+    goals: {
+      type: "array",
+      minItems: 3,
+      maxItems: 4,
+      items: { type: "string" },
+    },
+    recommendedPersonaIds: {
+      type: "array",
+      items: {
+        type: "string",
+        enum: ["maya-commuter", "arthur-retiree", "priya-revops", "sam-bargain"],
+      },
+    },
+  },
+} as const;
+
+/**
+ * Generates 3-4 realistic UX test goals for a target webpage using the fast model.
+ */
+export async function suggestGoalsForPage(
+  ai: GoogleGenAI,
+  pageSummary: { url: string; title: string; headings: string[]; ctas: string[] }
+): Promise<{ goals: string[]; recommendedPersonaIds: string[] }> {
+  const interaction = await ai.interactions.create({
+    model: APP_CONFIG.fastModel,
+    system_instruction:
+      "Suggest 3-4 concise, realistic end-user UX stress-test goals for the given webpage, plus matching preset persona IDs.",
+    input: JSON.stringify(pageSummary),
+    response_mime_type: "application/json",
+    response_format: GOAL_SUGGESTIONS_JSON_SCHEMA,
+  });
+
+  const rawText = extractInteractionText(interaction);
+  const parsed = parseJsonPayload(rawText);
+  return GoalSuggestionsSchema.parse(parsed);
 }

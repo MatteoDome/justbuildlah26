@@ -1,10 +1,12 @@
+import { Modality } from "@google/genai";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getAuthContext } from "@/lib/auth/session";
 import { APP_CONFIG } from "@/lib/config";
 import { createGeminiAlphaClient, MissingApiKeyError } from "@/lib/gemini/client";
 import { buildPersonaDebriefSystemInstruction } from "@/lib/gemini/personaGenerator";
 import { resolveLiveVoiceName } from "@/lib/gemini/voices";
-import { getRun } from "@/lib/store/runStore";
+import { canUserMutateRun, getRun } from "@/lib/store/runStore";
 import type { ConcordiaPersona } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -47,6 +49,11 @@ export async function POST(
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
   }
 
+  const auth = getAuthContext(request);
+  if (!canUserMutateRun(run)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+
   const { personaId } = parsed.data;
   const persona = run.personas.find((p: ConcordiaPersona) => p.id === personaId);
   const personaRun = Object.prototype.hasOwnProperty.call(run.personaRuns, personaId)
@@ -60,33 +67,43 @@ export async function POST(
     );
   }
 
-  const apiKeyOverride = request.headers.get("x-gemini-api-key") ?? undefined;
-
   try {
-    const alphaAi = createGeminiAlphaClient(apiKeyOverride);
+    const alphaAi = createGeminiAlphaClient(auth.apiKeyOverride);
     const expireTime = new Date(Date.now() + 20 * 60 * 1000).toISOString();
     const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+    const voiceName = resolveLiveVoiceName(persona.voice.voiceId, persona);
+    const systemInstruction = buildPersonaDebriefSystemInstruction(
+      persona,
+      personaRun
+    );
 
     const token = await alphaAi.authTokens.create({
       config: {
         uses: 1,
         expireTime,
         newSessionExpireTime,
+        liveConnectConstraints: {
+          model: APP_CONFIG.ttsModel,
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction: {
+              parts: [{ text: systemInstruction }],
+            },
+          },
+        },
       },
     });
 
     if (!token?.name) {
-      return NextResponse.json(
-        { error: "Failed to provision Live API ephemeral token" },
-        { status: 500 }
-      );
+      throw new Error("Failed to provision Live API ephemeral token");
     }
-
-    const voiceName = resolveLiveVoiceName(persona.voice.voiceId, persona);
-    const systemInstruction = buildPersonaDebriefSystemInstruction(
-      persona,
-      personaRun
-    );
 
     return NextResponse.json(
       {

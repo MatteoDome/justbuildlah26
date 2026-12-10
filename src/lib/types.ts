@@ -27,8 +27,32 @@ export const VoiceProfileSchema = z.object({
 });
 export type VoiceProfile = z.infer<typeof VoiceProfileSchema>;
 
+export const SAFE_PERSONA_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+export const RESERVED_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "toString",
+  "valueOf",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+]);
+
+export function isSafePersonaId(id: string): boolean {
+  return SAFE_PERSONA_ID_REGEX.test(id) && !RESERVED_OBJECT_KEYS.has(id);
+}
+
 export const ConcordiaPersonaSchema = z.object({
-  id: z.string().min(1),
+  id: z
+    .string()
+    .trim()
+    .refine(
+      (val) => isSafePersonaId(val),
+      "Persona ID must be 1-64 alphanumeric/._- characters starting with a letter or digit and not a reserved key."
+    ),
   name: z.string().min(1),
   age: z.number().int().min(16).max(100),
   role: z.string().min(1),
@@ -59,6 +83,25 @@ export interface NetworkErrorRecord {
   method: string;
 }
 
+export interface CoreWebVitals {
+  ttfbMs: number;
+  lcpMs?: number;
+  cls?: number;
+}
+
+export interface AccessibilityIssue {
+  code: "missing_alt" | "unlabeled_button" | "unlabeled_input" | "missing_lang" | "low_contrast";
+  count: number;
+  sample: string;
+}
+
+export interface AccessibilityTelemetry {
+  missingAltCount: number;
+  unlabeledButtonsCount: number;
+  unlabeledInputsCount: number;
+  issues: AccessibilityIssue[];
+}
+
 export interface GameMasterTelemetry {
   url: string;
   title: string;
@@ -69,6 +112,36 @@ export interface GameMasterTelemetry {
   deadClickDetected: boolean;
   botGateDetected: boolean;
   botGateReason?: string;
+  webVitals?: CoreWebVitals;
+  accessibility?: AccessibilityTelemetry;
+}
+
+export interface TargetSiteCookie {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  url?: string;
+}
+
+export interface TargetSiteConfig {
+  headers?: Record<string, string>;
+  cookies?: TargetSiteCookie[];
+  testCredentials?: {
+    email?: string;
+    password?: string;
+    notes?: string;
+  };
+  domainLock?: boolean;
+  blockDestructiveSubmits?: boolean;
+}
+
+export interface RedactedTargetSiteConfig {
+  headerKeys: string[];
+  cookieNames: string[];
+  hasTestCredentials: boolean;
+  domainLock: boolean;
+  blockDestructiveSubmits: boolean;
 }
 
 export interface PersonaActionTrace {
@@ -155,17 +228,121 @@ export interface PersonaRunState {
   initialTelemetry?: GameMasterTelemetry;
 }
 
+export interface SynthesizedIssue {
+  id: string;
+  signature?: string;
+  title: string;
+  severity: "low" | "medium" | "high" | "critical";
+  category: "usability" | "accessibility" | "functional" | "performance" | "dark_pattern";
+  affectedPersonas: string[];
+  affectedPersonaNames: string[];
+  occurrenceCount: number;
+  firstSeenStep: number;
+  url: string;
+  evidence: string;
+  recommendedFix: string;
+}
+
+export interface ExecutiveSynthesis {
+  overallScore: number;
+  completionRate: number;
+  avgPeakFrustration: number;
+  totalObjectiveBugs: number;
+  narrativeSummary: string;
+  topRecommendation: string;
+  issues: SynthesizedIssue[];
+  generatedAt: string;
+}
+
 export interface StressTestRun {
   runId: string;
+  ownerUserId?: string | null;
+  suiteId?: string | null;
   targetUrl: string;
   goal: string;
   mode: RunMode;
+  deviceMode?: DeviceMode;
   maxSteps: number;
   status: "running" | "completed" | "stopped" | "error";
+  isShowcase?: boolean;
+  shareToken?: string | null;
+  targetConfig?: RedactedTargetSiteConfig | null;
+  synthesis?: ExecutiveSynthesis | null;
   createdAt: string;
   completedAt?: string;
   personas: ConcordiaPersona[];
   personaRuns: Record<string, PersonaRunState>;
+}
+
+export interface RunSummary {
+  runId: string;
+  ownerUserId: string | null;
+  suiteId: string | null;
+  targetUrl: string;
+  goal: string;
+  mode: RunMode;
+  maxSteps: number;
+  status: StressTestRun["status"];
+  isShowcase: boolean;
+  shareToken: string | null;
+  personaCount: number;
+  completedCount: number;
+  abandonedCount: number;
+  peakFrustration: number;
+  overallScore: number | null;
+  totalIssues: number;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface TestSuite {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  targetUrl: string;
+  goal: string;
+  mode: RunMode;
+  deviceMode: DeviceMode;
+  maxSteps: number;
+  personaIds: string[];
+  targetConfig?: TargetSiteConfig | null;
+  lastRunId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunDiffReport {
+  baseRunId: string;
+  targetRunId: string;
+  baseCreatedAt: string;
+  targetCreatedAt: string;
+  completionRateDelta: number;
+  avgPeakFrustrationDelta: number;
+  overallScoreDelta: number;
+  resolvedIssues: SynthesizedIssue[];
+  newIssues: SynthesizedIssue[];
+  persistentIssues: SynthesizedIssue[];
+  personaShifts: Array<{
+    personaId: string;
+    personaName: string;
+    baseStatus: PersonaRunStatus | "missing";
+    targetStatus: PersonaRunStatus | "missing";
+    frustrationDelta: number;
+    stepsDelta: number;
+  }>;
+}
+
+export interface DebriefRecord {
+  id: string;
+  runId: string;
+  personaId: string;
+  question: string;
+  answer: string;
+  speechStyle: string;
+  audioDataUrl?: string | null;
+  audioAssetPath?: string | null;
+  source: "live" | "fallback" | "showcase";
+  createdAt: string;
 }
 
 export type RunStreamEvent =

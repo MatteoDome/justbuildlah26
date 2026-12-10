@@ -33,14 +33,14 @@ type SideTab = "cot" | "concordia" | "telemetry";
 function severityBadgeClass(severity: UxIssueReport["severity"]) {
   switch (severity) {
     case "critical":
-      return "border-rose-500/50 bg-rose-500/15 text-rose-300";
+      return "border-[var(--pp-fail)]/50 bg-[var(--pp-fail-soft)] text-[var(--pp-fail)]";
     case "high":
-      return "border-orange-500/50 bg-orange-500/15 text-orange-300";
+      return "border-[var(--pp-accent)]/50 bg-[var(--pp-accent-soft)] text-[var(--pp-accent)]";
     case "medium":
-      return "border-amber-500/50 bg-amber-500/15 text-amber-300";
+      return "border-[var(--pp-warn)]/50 bg-[var(--pp-warn-soft)] text-[var(--pp-warn)]";
     case "low":
     default:
-      return "border-sky-500/50 bg-sky-500/15 text-sky-300";
+      return "border-[var(--pp-rule-strong)] bg-[var(--pp-surface-2)] text-[var(--pp-ink-muted)]";
   }
 }
 
@@ -52,43 +52,43 @@ export function ReasoningSidePanel({
   const [activeTab, setActiveTab] = useState<SideTab>("cot");
 
   return (
-    <aside className="flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/50 overflow-hidden h-full min-h-[540px]">
+    <aside className="flex flex-col rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] overflow-hidden h-full min-h-[540px]">
       {/* Tab Header */}
-      <div className="grid grid-cols-3 border-b border-zinc-800 bg-zinc-950/70 p-1.5 gap-1">
+      <div className="grid grid-cols-3 border-b border-[var(--pp-rule)] bg-[var(--pp-surface-2)] p-1 gap-1">
         <button
           type="button"
           onClick={() => setActiveTab("cot")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-medium transition ${
             activeTab === "cot"
-              ? "bg-zinc-800 text-zinc-100 shadow-sm"
-              : "text-zinc-400 hover:text-zinc-200"
+              ? "bg-[var(--pp-surface)] text-[var(--pp-ink)] border border-[var(--pp-rule-strong)]"
+              : "text-[var(--pp-ink-muted)] hover:text-[var(--pp-ink)]"
           }`}
         >
-          <Brain className="h-3.5 w-3.5 text-indigo-400" />
+          <Brain className="h-3.5 w-3.5 text-[var(--pp-accent)]" />
           Full CoT
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("concordia")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-medium transition ${
             activeTab === "concordia"
-              ? "bg-zinc-800 text-zinc-100 shadow-sm"
-              : "text-zinc-400 hover:text-zinc-200"
+              ? "bg-[var(--pp-surface)] text-[var(--pp-ink)] border border-[var(--pp-rule-strong)]"
+              : "text-[var(--pp-ink-muted)] hover:text-[var(--pp-ink)]"
           }`}
         >
-          <HeartPulse className="h-3.5 w-3.5 text-emerald-400" />
+          <HeartPulse className="h-3.5 w-3.5 text-[var(--pp-pass)]" />
           Concordia
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("telemetry")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-medium transition ${
             activeTab === "telemetry"
-              ? "bg-zinc-800 text-zinc-100 shadow-sm"
-              : "text-zinc-400 hover:text-zinc-200"
+              ? "bg-[var(--pp-surface)] text-[var(--pp-ink)] border border-[var(--pp-rule-strong)]"
+              : "text-[var(--pp-ink-muted)] hover:text-[var(--pp-ink)]"
           }`}
         >
-          <Bug className="h-3.5 w-3.5 text-amber-400" />
+          <Bug className="h-3.5 w-3.5 text-[var(--pp-warn)]" />
           Telemetry
         </button>
       </div>
@@ -97,70 +97,69 @@ export function ReasoningSidePanel({
       <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
         {!step ? (
           <div className="flex flex-col items-center justify-center text-center py-16 px-4">
-            <Activity className="h-6 w-6 text-zinc-600 mb-2" />
-            <p className="text-xs font-medium text-zinc-300">
+            <Activity className="h-6 w-6 text-[var(--pp-ink-faint)] mb-2" />
+            <p className="text-xs font-medium text-[var(--pp-ink)]">
               No reasoning trace selected
             </p>
-            <p className="text-[11px] text-zinc-500 mt-1">
-              Launch a stress test to inspect Chain of Thought, Concordia components, and objective Game Master telemetry.
+            <p className="text-[11px] text-[var(--pp-ink-muted)] mt-1">
+              Launch a stress test to inspect Chain of Thought, Concordia components, and
+              objective Game Master telemetry.
             </p>
           </div>
         ) : activeTab === "cot" ? (
           <>
-            {/* Spoken Voiceover vs Full CoT Contrast */}
-            <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3">
+            <div className="rounded-sm border border-[var(--pp-accent)]/35 bg-[var(--pp-accent-soft)] p-3">
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-accent)]">
                   <MessageSquareQuote className="h-3.5 w-3.5" />
-                  1-Sentence Spoken Voiceover
+                  Spoken Voiceover
                 </span>
-                <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-mono text-indigo-200">
+                <span className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--pp-ink-muted)]">
                   {step.voiceover.style}
                 </span>
               </div>
-              <p className="text-xs text-zinc-100 italic">
+              <p className="font-display italic text-base text-[var(--pp-ink)]">
                 &quot;{step.voiceover.monologue}&quot;
               </p>
             </div>
 
-            {/* Action & Intent */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
               <div className="flex items-center justify-between gap-2 mb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <MousePointerClick className="h-3.5 w-3.5 text-sky-400" />
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
+                  <MousePointerClick className="h-3.5 w-3.5 text-[var(--pp-accent)]" />
                   Computer Use Action
                 </span>
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] font-mono text-sky-300">
+                <span className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] px-1.5 py-0.5 text-[11px] font-mono-tabular text-[var(--pp-ink)]">
                   {step.action.name}
                 </span>
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed">
+              <p className="text-xs text-[var(--pp-ink)] leading-relaxed">
                 {step.action.intent}
               </p>
               {(step.action.denormX !== undefined ||
                 step.action.text ||
                 step.action.url ||
                 step.action.direction) && (
-                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-mono text-zinc-400">
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-mono-tabular text-[var(--pp-ink-muted)]">
                   {step.action.denormX !== undefined &&
                     step.action.denormY !== undefined && (
-                      <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5">
+                      <span className="rounded-sm bg-[var(--pp-surface)] border border-[var(--pp-rule)] px-1.5 py-0.5">
                         xy=({Math.round(step.action.denormX)},{" "}
                         {Math.round(step.action.denormY)})
                       </span>
                     )}
                   {step.action.text && (
-                    <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5">
+                    <span className="rounded-sm bg-[var(--pp-surface)] border border-[var(--pp-rule)] px-1.5 py-0.5">
                       text=&quot;{step.action.text}&quot;
                     </span>
                   )}
                   {step.action.direction && (
-                    <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5">
+                    <span className="rounded-sm bg-[var(--pp-surface)] border border-[var(--pp-rule)] px-1.5 py-0.5">
                       dir={step.action.direction}
                     </span>
                   )}
                   {step.action.url && (
-                    <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 truncate max-w-full">
+                    <span className="rounded-sm bg-[var(--pp-surface)] border border-[var(--pp-rule)] px-1.5 py-0.5 truncate max-w-full">
                       url={step.action.url}
                     </span>
                   )}
@@ -168,79 +167,74 @@ export function ReasoningSidePanel({
               )}
             </div>
 
-            {/* Full Chain of Thought */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
-                <Brain className="h-3.5 w-3.5 text-purple-400" />
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)] mb-2">
+                <Brain className="h-3.5 w-3.5 text-[var(--pp-accent)]" />
                 Full Internal Chain of Thought
               </div>
-              <p className="whitespace-pre-wrap text-xs text-zinc-300 leading-relaxed font-mono">
+              <p className="whitespace-pre-wrap text-xs text-[var(--pp-ink-muted)] leading-relaxed font-mono-tabular">
                 {step.fullChainOfThought}
               </p>
             </div>
           </>
         ) : activeTab === "concordia" ? (
           <>
-            {/* AffectState */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <HeartPulse className="h-3.5 w-3.5 text-rose-400" />
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
+                  <HeartPulse className="h-3.5 w-3.5 text-[var(--pp-fail)]" />
                   AffectState
                 </span>
                 {persona && (
-                  <span className="text-[11px] font-mono text-zinc-500">
+                  <span className="text-[11px] font-mono-tabular text-[var(--pp-ink-faint)]">
                     budget: {persona.patienceBudget}
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-2.5">
-                  <span className="text-[11px] text-zinc-400">Frustration</span>
-                  <p className="text-lg font-mono font-semibold text-rose-300">
+                <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] p-2.5">
+                  <span className="text-[11px] text-[var(--pp-ink-muted)]">Frustration</span>
+                  <p className="text-lg font-mono-tabular font-semibold text-[var(--pp-fail)]">
                     {Math.round(step.components.frustration)}%
                   </p>
                 </div>
-                <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-2.5">
-                  <span className="text-[11px] text-zinc-400">Confidence</span>
-                  <p className="text-lg font-mono font-semibold text-sky-300">
+                <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] p-2.5">
+                  <span className="text-[11px] text-[var(--pp-ink-muted)]">Confidence</span>
+                  <p className="text-lg font-mono-tabular font-semibold text-[var(--pp-pass)]">
                     {Math.round(step.components.confidence)}%
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* SelfPerception */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-                <Eye className="h-3.5 w-3.5 text-indigo-400" />
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)] mb-1.5">
+                <Eye className="h-3.5 w-3.5 text-[var(--pp-accent)]" />
                 SelfPerception
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed">
+              <p className="text-xs text-[var(--pp-ink)] leading-relaxed">
                 {step.components.selfPerception}
               </p>
             </div>
 
-            {/* SituationPerception */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-                <Compass className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)] mb-1.5">
+                <Compass className="h-3.5 w-3.5 text-[var(--pp-pass)]" />
                 SituationPerception
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed">
+              <p className="text-xs text-[var(--pp-ink)] leading-relaxed">
                 {step.components.situationPerception}
               </p>
             </div>
 
-            {/* AssociativeMemory */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
                   AssociativeMemory ({step.components.retrievedMemories.length})
                 </span>
               </div>
               {step.components.retrievedMemories.length === 0 ? (
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-[var(--pp-ink-faint)]">
                   No prior memories retrieved on this step.
                 </p>
               ) : (
@@ -248,21 +242,21 @@ export function ReasoningSidePanel({
                   {step.components.retrievedMemories.map((mem, idx) => (
                     <div
                       key={`${mem.stepIndex}-${idx}`}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-2.5 space-y-1"
+                      className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] p-2.5 space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-mono text-zinc-500">
-                          Step {mem.stepIndex + 1}
+                        <span className="text-[10px] font-mono-tabular text-[var(--pp-ink-faint)]">
+                          Step {mem.stepIndex}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <span className="rounded bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 text-[10px] font-mono text-purple-300">
-                            salience {mem.salience.toFixed(2)}
+                          <span className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--pp-ink-muted)]">
+                            salience {mem.salience.toFixed(1)}
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                            className={`rounded-sm px-1.5 py-0.5 text-[10px] font-mono-tabular ${
                               mem.frustrationDelta > 0
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-emerald-500/15 text-emerald-300"
+                                ? "bg-[var(--pp-fail-soft)] text-[var(--pp-fail)]"
+                                : "bg-[var(--pp-pass-soft)] text-[var(--pp-pass)]"
                             }`}
                           >
                             {mem.frustrationDelta >= 0 ? "+" : ""}
@@ -270,8 +264,8 @@ export function ReasoningSidePanel({
                           </span>
                         </div>
                       </div>
-                      <p className="text-xs text-zinc-200">{mem.observation}</p>
-                      <p className="text-[11px] text-zinc-400">
+                      <p className="text-xs text-[var(--pp-ink)]">{mem.observation}</p>
+                      <p className="text-[11px] text-[var(--pp-ink-muted)]">
                         Outcome: {mem.outcome}
                       </p>
                     </div>
@@ -282,20 +276,19 @@ export function ReasoningSidePanel({
           </>
         ) : (
           <>
-            {/* UX Issue Severity Card */}
             {step.uxIssue ? (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    <AlertOctagon className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
+                    <AlertOctagon className="h-3.5 w-3.5 text-[var(--pp-warn)]" />
                     UX Issue Reported
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-300">
+                    <span className="rounded-sm bg-[var(--pp-surface)] border border-[var(--pp-rule)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--pp-ink-muted)]">
                       {step.uxIssue.category}
                     </span>
                     <span
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-mono uppercase ${severityBadgeClass(
+                      className={`rounded-sm border px-1.5 py-0.5 text-[10px] font-mono-tabular uppercase ${severityBadgeClass(
                         step.uxIssue.severity
                       )}`}
                     >
@@ -303,17 +296,17 @@ export function ReasoningSidePanel({
                     </span>
                   </div>
                 </div>
-                <p className="text-xs text-zinc-200 leading-relaxed">
+                <p className="text-xs text-[var(--pp-ink)] leading-relaxed">
                   {step.uxIssue.summary}
                 </p>
               </div>
             ) : (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
                   UX Issue Reported
                 </span>
-                <p className="text-xs text-zinc-500 mt-1">
-                  No UX issue flagged on step {step.stepIndex + 1}. Total run UX issues:{" "}
+                <p className="text-xs text-[var(--pp-ink-faint)] mt-1">
+                  No UX issue flagged on step {step.stepIndex}. Total run UX issues:{" "}
                   {personaRun?.uxIssues.length ?? 0}.
                 </p>
               </div>
@@ -321,43 +314,43 @@ export function ReasoningSidePanel({
 
             {/* Objective Telemetry Grid */}
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                <span className="text-[11px] text-zinc-400">Load Time</span>
-                <p className="text-sm font-mono font-semibold text-zinc-100 mt-0.5">
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] text-[var(--pp-ink-muted)]">Load Time</span>
+                <p className="text-sm font-mono-tabular font-semibold text-[var(--pp-ink)] mt-0.5">
                   {step.telemetry.loadTimeMs} ms
                 </p>
               </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                <span className="text-[11px] text-zinc-400">Overflow Elements</span>
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] text-[var(--pp-ink-muted)]">Overflow Elements</span>
                 <p
-                  className={`text-sm font-mono font-semibold mt-0.5 ${
+                  className={`text-sm font-mono-tabular font-semibold mt-0.5 ${
                     step.telemetry.overflowElements > 0
-                      ? "text-amber-300"
-                      : "text-emerald-300"
+                      ? "text-[var(--pp-warn)]"
+                      : "text-[var(--pp-pass)]"
                   }`}
                 >
                   {step.telemetry.overflowElements}
                 </p>
               </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                <span className="text-[11px] text-zinc-400">Dead Click</span>
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] text-[var(--pp-ink-muted)]">Dead Click</span>
                 <p
-                  className={`text-sm font-mono font-semibold mt-0.5 ${
+                  className={`text-sm font-mono-tabular font-semibold mt-0.5 ${
                     step.telemetry.deadClickDetected
-                      ? "text-rose-300"
-                      : "text-zinc-300"
+                      ? "text-[var(--pp-fail)]"
+                      : "text-[var(--pp-ink)]"
                   }`}
                 >
                   {step.telemetry.deadClickDetected ? "DETECTED" : "No"}
                 </p>
               </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                <span className="text-[11px] text-zinc-400">Bot Gate</span>
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] text-[var(--pp-ink-muted)]">Bot Gate</span>
                 <p
-                  className={`text-sm font-mono font-semibold mt-0.5 ${
+                  className={`text-sm font-mono-tabular font-semibold mt-0.5 ${
                     step.telemetry.botGateDetected
-                      ? "text-orange-300"
-                      : "text-zinc-300"
+                      ? "text-[var(--pp-warn)]"
+                      : "text-[var(--pp-ink)]"
                   }`}
                 >
                   {step.telemetry.botGateDetected ? "DETECTED" : "Clear"}
@@ -365,29 +358,59 @@ export function ReasoningSidePanel({
               </div>
             </div>
 
+            {step.telemetry.webVitals && (
+              <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+                <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
+                  Web Vitals
+                </span>
+                <div className="mt-1.5 flex items-center gap-4 font-mono-tabular text-xs text-[var(--pp-ink)]">
+                  <span>TTFB: {step.telemetry.webVitals.ttfbMs} ms</span>
+                  {step.telemetry.webVitals.lcpMs !== undefined && (
+                    <span>FCP/LCP: {step.telemetry.webVitals.lcpMs} ms</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {step.telemetry.accessibility &&
+              step.telemetry.accessibility.issues.length > 0 && (
+                <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3 space-y-1.5">
+                  <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)]">
+                    Accessibility Checks ({step.telemetry.accessibility.issues.length})
+                  </span>
+                  {step.telemetry.accessibility.issues.map((a11y, i) => (
+                    <div
+                      key={i}
+                      className="rounded-sm border border-[var(--pp-warn)]/30 bg-[var(--pp-warn-soft)] px-2 py-1 text-[11px] font-mono-tabular text-[var(--pp-warn)]"
+                    >
+                      {a11y.sample}
+                    </div>
+                  ))}
+                </div>
+              )}
+
             {step.telemetry.botGateDetected && step.telemetry.botGateReason && (
-              <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 p-3 flex items-start gap-2">
-                <ShieldAlert className="h-4 w-4 text-orange-400 shrink-0 mt-0.5" />
-                <p className="text-xs text-orange-200">
+              <div className="rounded-sm border border-[var(--pp-warn)]/40 bg-[var(--pp-warn-soft)] p-3 flex items-start gap-2">
+                <ShieldAlert className="h-4 w-4 text-[var(--pp-warn)] shrink-0 mt-0.5" />
+                <p className="text-xs text-[var(--pp-warn)]">
                   {step.telemetry.botGateReason}
                 </p>
               </div>
             )}
 
-            {/* Console Errors */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
-                <Terminal className="h-3.5 w-3.5 text-rose-400" />
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)] mb-2">
+                <Terminal className="h-3.5 w-3.5 text-[var(--pp-fail)]" />
                 Console Errors ({step.telemetry.consoleErrors.length})
               </div>
               {step.telemetry.consoleErrors.length === 0 ? (
-                <p className="text-xs text-zinc-500">None</p>
+                <p className="text-xs text-[var(--pp-ink-faint)]">None</p>
               ) : (
                 <ul className="space-y-1.5">
                   {step.telemetry.consoleErrors.map((err, i) => (
                     <li
                       key={i}
-                      className="rounded bg-rose-500/10 border border-rose-500/20 px-2 py-1 text-[11px] font-mono text-rose-200 break-all"
+                      className="rounded-sm bg-[var(--pp-fail-soft)] border border-[var(--pp-fail)]/30 px-2 py-1 text-[11px] font-mono-tabular text-[var(--pp-fail)] break-all"
                     >
                       {err}
                     </li>
@@ -396,20 +419,19 @@ export function ReasoningSidePanel({
               )}
             </div>
 
-            {/* Network Errors */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
-                <Network className="h-3.5 w-3.5 text-amber-400" />
+            <div className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase tracking-wider text-[var(--pp-ink-muted)] mb-2">
+                <Network className="h-3.5 w-3.5 text-[var(--pp-warn)]" />
                 Network Errors ({step.telemetry.networkErrors.length})
               </div>
               {step.telemetry.networkErrors.length === 0 ? (
-                <p className="text-xs text-zinc-500">None</p>
+                <p className="text-xs text-[var(--pp-ink-faint)]">None</p>
               ) : (
                 <ul className="space-y-1.5">
                   {step.telemetry.networkErrors.map((net, i) => (
                     <li
                       key={i}
-                      className="rounded bg-amber-500/10 border border-amber-500/20 px-2 py-1 text-[11px] font-mono text-amber-200 break-all"
+                      className="rounded-sm bg-[var(--pp-warn-soft)] border border-[var(--pp-warn)]/30 px-2 py-1 text-[11px] font-mono-tabular text-[var(--pp-warn)] break-all"
                     >
                       <span className="font-semibold">{net.status}</span>{" "}
                       <span>{net.method}</span> {net.url}

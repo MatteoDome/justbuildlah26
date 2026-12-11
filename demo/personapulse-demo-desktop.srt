@@ -1,0 +1,35 @@
+1
+00:00:02,250 --> 00:00:11,672
+Before launching a new flow, PersonaPulse sends realistic AI shoppers to try it first - so you catch frustration before real customers leave.
+
+2
+00:00:13,783 --> 00:00:18,563
+[Maya Lin] I just want one bag of coffee, and a popup with a tiny hidden X is already blocking my screen.
+
+3
+00:00:20,100 --> 00:00:25,755
+[Maya Lin] Wait - they pre-checked a monthly subscription I can only cancel by calling support?
+
+4
+00:00:27,417 --> 00:00:37,447
+[Maya Lin] The banner promised twenty percent off, Apply does nothing, and a ten-dollar fee popped up out of nowhere. Forget it - I'm out.
+
+5
+00:00:40,650 --> 00:00:47,030
+Every test turns into plain-English fixes, ready-to-share tickets, and a direct interview with the customer.
+
+6
+00:00:56,067 --> 00:01:01,117
+[Maya Lin - After Fix] Nice - no popup blocking the page. I can see the coffee options right away.
+
+7
+00:01:02,483 --> 00:01:07,443
+[Maya Lin - After Fix] One-time purchase is already selected, and the pricing is totally upfront.
+
+8
+00:01:08,800 --> 00:01:15,970
+[Maya Lin - After Fix] SAVE20 applied right away, free shipping, twenty-two forty total - checked out in twenty seconds!
+
+9
+00:01:19,117 --> 00:01:26,237
+Fix the friction, re-run the same shopper, and see the exact jump in completion and UX health before you ship.

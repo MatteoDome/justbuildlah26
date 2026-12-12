@@ -15,6 +15,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { PRESET_PERSONAS, applyDeviceModeToPersona } from "@/lib/concordia/presets";
+import { PersonaUploadControl } from "@/components/PersonaUploadControl";
 import type { ConcordiaPersona, DeviceMode } from "@/lib/types";
 
 interface PersonaSelectorModalProps {
@@ -24,6 +25,7 @@ interface PersonaSelectorModalProps {
   onSelectionChange: (personas: ConcordiaPersona[]) => void;
   customPersonas: ConcordiaPersona[];
   onAddCustomPersona: (persona: ConcordiaPersona) => void;
+  onImportCustomPersonas?: (personas: ConcordiaPersona[]) => void;
   deviceMode: DeviceMode;
   onCustomizePersonaDevice: (personaId: string, targetDevice: "desktop" | "mobile") => void;
   apiKey: string;
@@ -37,6 +39,7 @@ export function PersonaSelectorModal({
   onSelectionChange,
   customPersonas,
   onAddCustomPersona,
+  onImportCustomPersonas,
   deviceMode,
   onCustomizePersonaDevice,
   apiKey,
@@ -146,43 +149,67 @@ export function PersonaSelectorModal({
           </div>
         </div>
 
-        <form
-          onSubmit={handleGenerate}
-          className="border-b border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 px-5 py-3.5"
-        >
-          <label className="block text-xs font-medium text-[var(--pp-ink)] mb-1.5">
-            Generate Custom Persona via Gemini 4
-          </label>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Colorblind QA engineer on slow 3G mobile hunting for broken checkout buttons"
-              className="flex-1 rounded-sm border border-[var(--pp-rule-strong)] bg-[var(--pp-surface)] px-3 py-2 text-xs text-[var(--pp-ink)] placeholder:text-[var(--pp-ink-faint)] focus:border-[var(--pp-accent)] focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={isGenerating || !description.trim()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-sm pp-btn-accent px-4 py-2 text-xs font-semibold disabled:opacity-40 transition"
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Generating...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Generate Persona
-                </>
-              )}
-            </button>
-          </div>
-          {genError && (
-            <p className="mt-2 text-xs text-[var(--pp-fail)]">{genError}</p>
-          )}
-        </form>
+        <div className="border-b border-[var(--pp-rule)] bg-[var(--pp-surface-2)]/60 px-5 py-3.5">
+          <form onSubmit={handleGenerate}>
+            <label className="block text-xs font-medium text-[var(--pp-ink)] mb-1.5">
+              Generate Custom Persona via Gemini 4
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g. Colorblind QA engineer on slow 3G mobile hunting for broken checkout buttons"
+                className="flex-1 rounded-sm border border-[var(--pp-rule-strong)] bg-[var(--pp-surface)] px-3 py-2 text-xs text-[var(--pp-ink)] placeholder:text-[var(--pp-ink-faint)] focus:border-[var(--pp-accent)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isGenerating || !description.trim()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-sm pp-btn-accent px-4 py-2 text-xs font-semibold disabled:opacity-40 transition"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Generating...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Generate Persona
+                  </>
+                )}
+              </button>
+            </div>
+            {genError && (
+              <p className="mt-2 text-xs text-[var(--pp-fail)]">{genError}</p>
+            )}
+          </form>
+          <PersonaUploadControl
+            apiKey={apiKey}
+            compact
+            onImported={({ personas }) => {
+              if (onImportCustomPersonas) {
+                onImportCustomPersonas(personas);
+                return;
+              }
+              for (const imported of personas) {
+                onAddCustomPersona(imported);
+              }
+              const nextSelected = [...selectedPersonas];
+              for (const imported of personas) {
+                const existingIdx = nextSelected.findIndex(
+                  (p) => p.id === imported.id
+                );
+                if (existingIdx >= 0) {
+                  nextSelected[existingIdx] = imported;
+                } else if (nextSelected.length < maxSelectable) {
+                  nextSelected.push(imported);
+                }
+              }
+              onSelectionChange(nextSelected);
+            }}
+          />
+        </div>
 
         <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {allPersonas.map((basePersona) => {

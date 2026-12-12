@@ -391,8 +391,37 @@ function StudioInner() {
 
   const handleAddCustomPersona = (persona: ConcordiaPersona) => {
     setCustomPersonas((prev) =>
-      prev.some((p) => p.id === persona.id) ? prev : [persona, ...prev]
+      prev.some((p) => p.id === persona.id)
+        ? prev.map((p) => (p.id === persona.id ? persona : p))
+        : [persona, ...prev]
     );
+  };
+
+  const handleImportCustomPersonas = (imported: ConcordiaPersona[]) => {
+    setCustomPersonas((prev) => {
+      const next = [...prev];
+      for (const persona of imported) {
+        const idx = next.findIndex((p) => p.id === persona.id);
+        if (idx >= 0) {
+          next[idx] = persona;
+        } else {
+          next.unshift(persona);
+        }
+      }
+      return next;
+    });
+    setSelectedPersonas((prev) => {
+      const next = [...prev];
+      for (const persona of imported) {
+        const idx = next.findIndex((p) => p.id === persona.id);
+        if (idx >= 0) {
+          next[idx] = persona;
+        } else if (next.length < maxSelectablePersonas) {
+          next.push(persona);
+        }
+      }
+      return next;
+    });
   };
 
   const handleCustomizePersonaDevice = (
@@ -697,6 +726,7 @@ function StudioInner() {
         onSelectionChange={handleSelectionChange}
         customPersonas={customPersonas}
         onAddCustomPersona={handleAddCustomPersona}
+        onImportCustomPersonas={handleImportCustomPersonas}
         deviceMode={deviceMode}
         onCustomizePersonaDevice={handleCustomizePersonaDevice}
         apiKey={byokKey}

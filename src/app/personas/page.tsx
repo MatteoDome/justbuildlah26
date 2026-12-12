@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { Download, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import {
+  PersonaUploadControl,
+  triggerTextDownload,
+} from "@/components/PersonaUploadControl";
+import { serializePersonasToJson } from "@/lib/personas/importExport";
 import type { ConcordiaPersona } from "@/lib/types";
 
 function blankPersona(): ConcordiaPersona {
@@ -178,6 +183,15 @@ export default function PersonasPage() {
     }
   };
 
+  const handleExportCustom = () => {
+    if (customs.length === 0) return;
+    triggerTextDownload(
+      "personapulse-custom-personas.json",
+      serializePersonasToJson(customs),
+      "application/json"
+    );
+  };
+
   return (
     <AppShell>
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6 py-8 space-y-6">
@@ -190,22 +204,34 @@ export default function PersonasPage() {
               Persona Library &amp; Chaos Editor
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const fresh = {
-                ...blankPersona(),
-                id: `custom-${Date.now().toString(36)}`,
-              };
-              setDraft(fresh);
-              setAgeInput(String(fresh.age));
-              setTriggersText(fresh.abandonmentTriggers.join("\n"));
-            }}
-            className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--pp-rule-strong)] bg-[var(--pp-surface)] px-3 py-1.5 text-xs font-medium text-[var(--pp-ink)]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Blank Persona
-          </button>
+          <div className="flex items-center gap-2">
+            {customs.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportCustom}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--pp-rule-strong)] bg-[var(--pp-surface)] px-3 py-1.5 text-xs font-medium text-[var(--pp-ink)] hover:border-[var(--pp-accent)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export JSON ({customs.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const fresh = {
+                  ...blankPersona(),
+                  id: `custom-${Date.now().toString(36)}`,
+                };
+                setDraft(fresh);
+                setAgeInput(String(fresh.age));
+                setTriggersText(fresh.abandonmentTriggers.join("\n"));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--pp-rule-strong)] bg-[var(--pp-surface)] px-3 py-1.5 text-xs font-medium text-[var(--pp-ink)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Blank Persona
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -286,8 +312,24 @@ export default function PersonasPage() {
             </div>
           </div>
 
-          {/* Right: AI Generator + Visual Editor */}
+          {/* Right: AI Generator + Upload + Visual Editor */}
           <div className="lg:col-span-7 space-y-5">
+            <PersonaUploadControl
+              apiKey={byokKey}
+              onImported={({ personas, warnings }) => {
+                if (personas.length > 0) {
+                  selectForEdit(personas[0], false);
+                  setStatusMsg(
+                    `Imported ${personas.length} ${
+                      personas.length === 1 ? "persona" : "personas"
+                    } into your library.` +
+                      (warnings.length > 0 ? ` ${warnings[0]}` : "")
+                  );
+                }
+                void loadPersonas();
+              }}
+            />
+
             <form
               onSubmit={handleGenerate}
               className="rounded-sm border border-[var(--pp-rule)] bg-[var(--pp-surface)] p-4 space-y-2.5"
